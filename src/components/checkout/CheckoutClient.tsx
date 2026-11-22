@@ -5,7 +5,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, useTransition, 
 import { AnimatePresence, motion } from "motion/react";
 import { AlertTriangle, Bitcoin, Check, ChevronDown, CreditCard, Info, Loader2, Lock, PackageSearch, ShoppingBag, Tag, UserPlus, UserRound, Wallet, X } from "lucide-react";
 import { confirmPayment, startPayment } from "@/actions/payment";
-import { placeOrder, previewDiscount, previewSetupDiscount, type PlaceOrderResult } from "@/actions/store";
+import { placeOrder, previewDiscount, quoteCart, type PlaceOrderResult } from "@/actions/store";
 import { SocialSignIn } from "@/components/account/SocialSignIn";
 import { useStoreSettings } from "@/components/layout/StoreSettings";
 import type { CheckoutDetails } from "@/lib/account";
@@ -18,6 +18,7 @@ import { EASE_EXPO } from "@/components/ui/motion";
 import { selectSubtotal, useCart } from "@/lib/cart-store";
 import { feesTotal, orderFees } from "@/lib/fees";
 import { usePartnerPricing } from "@/lib/partner-pricing";
+import { shippingCents } from "@/lib/shipping";
 import { useUi } from "@/lib/ui-store";
 import { cn, formatPrice } from "@/lib/utils";
 
@@ -103,21 +104,27 @@ export function CheckoutClient({ demo, cardOnline, details, providers }: { demo:
   const cartKey = JSON.stringify(cartInput);
   // Partner prices change the subtotal, so a quote is for this cart at these prices.
   const quoteKey = `${cartKey}@${subtotal}`;
-  // The server decides whether the cart is a complete setup; a code replaces the setup discount.
-  const [setupQuote, setSetupQuote] = useState<{ key: string; discount: { code: string; cents: number } | null } | null>(null);
-  const checkSetup = !demo && hydrated && !discount && lines.length > 0;
+  // The server decides whether the cart is a complete setup, and what it weighs for shipping; a code replaces the setup discount.
+  const [quoted, setQuoted] = useState<{ key: string; quote: Awaited<ReturnType<typeof quoteCart>> } | null>(null);
+  const askQuote = !demo && hydrated && lines.length > 0;
   useEffect(() => {
-    if (!checkSetup) return;
+    if (!askQuote) return;
     let current = true;
-    previewSetupDiscount(JSON.parse(cartKey)).then((d) => current && setSetupQuote({ key: quoteKey, discount: d }));
+    quoteCart(JSON.parse(cartKey)).then((quote) => current && setQuoted({ key: quoteKey, quote }));
     return () => {
       current = false;
     };
-  }, [cartKey, quoteKey, checkSetup]);
-  // Only trust a quote for the cart as it is now.
-  const setupDiscount = checkSetup && setupQuote?.key === quoteKey ? setupQuote.discount : null;
+  }, [cartKey, quoteKey, askQuote]);
+  // Only trust a quote for the cart as it is now. No quote in the answer: the cart can't be priced until it's fixed
+  // (an item sold out), which placing the order explains.
+  const answered = askQuote && quoted?.key === quoteKey;
+  const quote = answered ? quoted.quote : null;
+  const setupDiscount = discount ? null : (quote?.discount ?? null);
   const discountCents = (discount ?? setupDiscount)?.cents ?? 0;
-  const shipping = subtotal >= settings.freeShippingThreshold || subtotal === 0 ? 0 : settings.flatShipping;
+  // Shipping by weight is the server's to work out, so the total waits for its quote. The flat rate needs no weights.
+  const byWeight = settings.shippingTiers.length > 0 && subtotal > 0 && subtotal < settings.freeShippingThreshold;
+  const shippingPending = byWeight && !demo && !quote;
+  const shipping = quote ? quote.shippingCents / 100 : subtotal === 0 || byWeight ? 0 : shippingCents(settings, { subtotalCents: Math.round(subtotal * 100), weightGrams: 0 }) / 100;
   // The same sums the server does when it prices the order: fees on the items after discounts plus shipping.
   const beforeFeesCents = Math.max(0, Math.round(subtotal * 100) - discountCents) + Math.round(shipping * 100);
   const fees = orderFees(settings.checkoutFees, beforeFeesCents);
@@ -499,7 +506,7 @@ export function CheckoutClient({ demo, cardOnline, details, providers }: { demo:
                   )}
                   <div className="flex justify-between">
                     <dt className="text-muted">Shipping</dt>
-                    <dd>{shipping === 0 ? <span className="text-ok">Free</span> : formatPrice(shipping)}</dd>
+                    <dd>{shippingPending ? <span className="text-dim">{answered ? "By weight" : "Working it out…"}</span> : shipping === 0 ? <span className="text-ok">Free</span> : formatPrice(shipping)}</dd>
                   </div>
                   {fees.map((f, i) => (
                     <div key={i} className="flex justify-between gap-4">
@@ -511,7 +518,7 @@ export function CheckoutClient({ demo, cardOnline, details, providers }: { demo:
               </details>
               <dl className="mt-4 flex items-baseline justify-between">
                 <dt className="font-mono text-xs uppercase tracking-[0.18em] text-muted">Total</dt>
-                <dd className="font-display text-4xl">{formatPrice(total)}</dd>
+                <dd className={cn("font-display text-4xl", shippingPending && "opacity-40")}>{formatPrice(total)}</dd>
               </dl>
             </div>
 
@@ -543,7 +550,7 @@ export function CheckoutClient({ demo, cardOnline, details, providers }: { demo:
               </Link>{" "}
               and{" "}
               <Link href="/legal/refunds" className="underline underline-offset-2 hover:text-fg">
-                refund policy
+                return and refund policy
               </Link>
               .
             </p>

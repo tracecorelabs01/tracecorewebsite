@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { money } from "@/lib/admin/format";
+import { formatWeight } from "@/lib/shipping";
 
-type Totals = { subtotalCents: number; discountCents: number; discountCode: string | null; shippingCents: number; fees: { name: string; cents: number }[] | null; totalCents: number; currency: string };
+type Totals = { subtotalCents: number; discountCents: number; discountCode: string | null; shippingCents: number; weightGrams?: number | null; fees: { name: string; cents: number }[] | null; totalCents: number; currency: string };
 
 export function OrderTotals({ order }: { order: Totals }) {
   const m = (cents: number) => money(cents, order.currency);
@@ -20,7 +21,8 @@ export function OrderTotals({ order }: { order: Totals }) {
           −{m(order.discountCents)}
         </Row>
       ) : null}
-      <Row label="Shipping">{order.shippingCents ? m(order.shippingCents) : "Free"}</Row>
+      {/* The packed weight shipping was worked out from, for booking the courier. */}
+      <Row label={order.weightGrams ? `Shipping · ${formatWeight(order.weightGrams)}` : "Shipping"}>{order.shippingCents ? m(order.shippingCents) : "Free"}</Row>
       {order.fees?.map((f, i) => (
         <Row key={i} label={f.name}>
           {m(f.cents)}

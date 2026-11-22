@@ -11,11 +11,11 @@ import { findPlaceholders } from "@/lib/markdown";
 //
 // Format: GitHub-flavoured Markdown (src/components/content/Markdown.tsx): "## " starts a section, "- " a bullet,
 // a blank line a new paragraph, **bold**, [text](https://link), tables and > [!NOTE] callouts. Tokens such as
-// {{supportEmail}}, {{freeShippingThreshold}} and {{flatShipping}} are filled in from Settings (src/lib/tokens.ts).
+// {{supportEmail}}, {{freeShippingThreshold}}, {{flatShipping}} and {{shippingRate}} are filled in from Settings (src/lib/tokens.ts).
 
 export const LEGAL_DOCS = {
   terms: "Terms of service",
-  refunds: "Refund & cancellation policy",
+  refunds: "Return, refund & cancellation policy",
   shipping: "Shipping & delivery policy",
   privacy: "Privacy policy",
   affiliate: "Partner program terms",
@@ -83,16 +83,16 @@ ${CONTACT}`;
 
 export const LEGAL_DRAFTS: Record<LegalSlug, string> = {
   affiliate: AFFILIATE_DRAFT,
-  // The same warranty terms as the refund policy, on their own page so product pages and guides can link them.
+  // The warranty on its own page, so product pages and guides can link it. Returns in the first 48 hours are the refund policy's.
   warranty: `## How long the warranty lasts
 
 Every product from TraceCoreLab has a 3-month warranty, counted from the purchase date on your order.
 
 ## What it covers
 
-The warranty covers products that arrive defective or develop a fault in normal use within those 3 months. If a product is defective or damaged, we replace it. We only accept replacement requests for defective or damaged items, not refund requests.
+The warranty covers products that develop a fault in normal use within those 3 months. A warranty claim is a replacement: if the product is defective, we replace it.
 
-If we sent you the wrong item, tell us within 7 days of delivery and we'll send the right one at our cost.
+In the first 48 hours after delivery our [return policy](/legal/refunds) applies as well: a defective or damaged product can be returned for a refund or a replacement, with an unboxing video of the parcel being opened.
 
 ## How to make a claim
 
@@ -107,11 +107,11 @@ If we sent you the wrong item, tell us within 7 days of delivery and we'll send 
 - Claims made more than 3 months after the purchase date.
 - Digital items, such as licence keys, once delivered. If one doesn't work as described, we replace it.
 
-Damage that happened in transit is a claim with the courier, which we'll help you file (see our [shipping policy](/legal/shipping) and [terms](/legal/terms)).
+Damage that happened in transit isn't a warranty claim: it is handled under our [return policy](/legal/refunds), which asks you to report it within 48 hours of delivery.
 
 ## Returns
 
-Returns are warranty claims: we don't accept returns because you changed your mind. Orders can be cancelled for a full refund before they ship, as our [refund policy](/legal/refunds) explains.
+Returns and refunds are only accepted for defective or damaged products, reported within 48 hours of delivery with an unboxing video. We don't accept returns or give refunds for products that have no fault. Our [return policy](/legal/refunds) has the details. Orders can be cancelled for a full refund before they ship.
 
 ${CONTACT}`,
   terms: `## About us
@@ -135,7 +135,7 @@ You're responsible for using our products lawfully and in line with the terms of
 
 ## Orders and cancellations
 
-You can cancel an order for a full refund until it ships: contact us with your order number. Once it has shipped, our refund policy applies.
+You can cancel an order for a full refund until it ships: contact us with your order number. Once it has shipped, our [return policy](/legal/refunds) applies.
 
 ## Shipping
 
@@ -143,7 +143,11 @@ How and when we ship is explained in our [shipping policy](/legal/shipping).
 
 ## Warranty
 
-Every product has a 3-month warranty from the purchase date. If a product is defective or arrives damaged, we replace it: we don't refund defective or damaged items. Returns are handled as warranty claims within the same 3 months. The warranty doesn't cover damage from accidents, liquid, misuse or physical modification. See our [refund policy](/legal/refunds) for how to make a claim.
+Every product has a 3-month warranty from the purchase date: if a product develops a fault in normal use, we replace it. The warranty doesn't cover damage from accidents, liquid, misuse or physical modification. See our [warranty policy](/legal/warranty) for how to make a claim.
+
+## Returns and refunds
+
+Returns and refunds are only accepted for defective or damaged products, reported within 48 hours of delivery with an unboxing video. We don't accept returns or give refunds for products that have no fault. Our [return policy](/legal/refunds) explains how to ask and when refunds are paid.
 
 ## Accounts
 
@@ -163,34 +167,65 @@ These terms are governed by the laws of [Country and state whose laws apply], an
 
 ${CONTACT}`,
 
-  refunds: `## Cancelling an order
+  refunds: `## Returns at a glance
 
-You can cancel any order before it ships and get a full refund. Contact us with your order number as soon as possible. Once an order has shipped it can't be cancelled; after that, returns are warranty claims, as described below.
+Every product we sell is new and is tested in our lab before it ships. Returns and refunds are only accepted for defective or damaged products, and only with video proof: one clear unboxing video of the parcel being opened. You have 48 hours from delivery to tell us. If the product has no fault, we don't accept a return or give a refund.
 
-## Returns are warranty claims
+## Unboxing video (required)
 
-Every product has a 3-month warranty from the purchase date, and returns are handled as warranty claims within those 3 months. We don't accept returns because you changed your mind.
+Please record one continuous, clear video while opening the sealed parcel exactly as it was delivered, showing the shipping label and the product being taken out. This protects both you and us.
 
-## Defective or damaged items
+For any return, refund, replacement, damage or missing-item claim, this unboxing video is mandatory. Without it, we can't approve a return or a refund.
 
-If a product is defective or damaged, contact us within 3 months of the purchase date with your order number and a photo or short description of the problem. Damage that happened in transit is a claim with the courier, which we'll help you file (see our [terms](/legal/terms)).
+## What can be returned
 
-- We'll help you troubleshoot first. If the item is defective or damaged, we replace it.
-- We only accept replacement requests for defective or damaged items, not refund requests.
-- Contact us before sending anything back and we'll tell you how to return it. Parcels sent without asking us may not be accepted.
-- For a confirmed defect or damage, we cover the shipping of the replacement.
+You can request a return, a refund or a replacement within 48 hours of delivery if the product is:
 
-If we sent you the wrong item, tell us within 7 days of delivery and we'll send the right one at our cost.
+- damaged, for example in transit, or
+- defective: it doesn't work, or doesn't work as described.
 
-## What the warranty doesn't cover
+If we sent the wrong item, or something is missing from the parcel, tell us the same way, with the unboxing video, and we'll put it right.
 
-- Damage from accidents, liquid, misuse or physical modification after delivery.
-- Claims made more than 3 months after the purchase date.
-- Digital items, such as firmware or licence keys, once delivered. If one doesn't work as described, we replace it.
+The product must come back with all accessories, manuals and its original box, and unused beyond checking that it works.
 
-## When we refund
+## What is not returnable
 
-Refunds are only given when an order is cancelled before it ships, by you or by us (for example, if an item sold out). They go back to the payment method you used: card refunds are made through Razorpay and usually appear within 5 to 7 business days, depending on your bank. You'll get an email when the refund is issued.
+- Products with no defect or damage. We don't accept returns or give refunds for a change of mind, an order placed by mistake, or a product you no longer need. Our support team and [setup guides](/guides) can help with any product question.
+- Claims without an unboxing video, or reported more than 48 hours after delivery.
+- Minor cosmetic marks that don't affect how the product works.
+- Damage that happens after delivery: accidents, liquid, misuse, wrong installation or modification.
+- Products with an accessory missing (for example a cable, bracket or adapter), and used consumables.
+- Digital items, such as licence keys, can't be returned once delivered. If one doesn't work as described, we replace it.
+
+## How to request a return or replacement
+
+Email {{supportEmail}} within 48 hours of delivery about a defective or damaged product. Include your order number, the product name and the reason, and attach your unboxing video. Items sent back without an approved request are not accepted.
+
+If your request is approved, we'll tell you how to send the item back: we either arrange a courier pickup or ask you to ship it to our returns address. Every returned item is inspected for quality and functionality before a refund, replacement or exchange is decided.
+
+## Refunds and timing
+
+Once the returned item is received and passes inspection, we refund your original payment method, or give you store credit if you prefer.
+
+Refunds are processed within 15 to 30 days of the return or cancellation being approved and are credited to your original payment source. For a parcel that was refused or couldn't be delivered and came back to us, this window begins once the parcel reaches us. How long the refund takes to show in your account depends on your bank or payment provider.
+
+With an approved refund for a defective or damaged product, any delivery charge you paid is refunded too.
+
+## Damages and issues
+
+Please inspect your order on delivery. If the product is damaged or not working, contact us at {{supportEmail}} within 48 hours with your unboxing video and photos, so we can check it and put it right quickly. Claims reported later than that are not accepted as returns.
+
+## Cancelling an order
+
+You can cancel any order before it ships and get a full refund. Contact us with your order number as soon as possible. Once an order has shipped it can't be cancelled, and it can only be returned or refunded if it arrives defective or damaged.
+
+## After the first 48 hours
+
+A fault that shows up after the 48-hour return window is covered by our [3-month warranty](/legal/warranty), which replaces defective products.
+
+## Consumer rights
+
+This policy is in addition to, and does not limit, the rights that consumer protection law gives you.
 
 ${CONTACT}`,
 
@@ -208,7 +243,7 @@ Orders ship by tracked express courier and usually arrive within 3 to 7 business
 
 ## Shipping costs
 
-Shipping is free on orders over {{freeShippingThreshold}}. Below that, a flat rate of {{flatShipping}} applies. The exact cost is always shown at checkout before you pay.
+Shipping is free on orders over {{freeShippingThreshold}}. Below that, {{shippingRate}} applies. The exact cost is always shown at checkout before you pay.
 
 ## Customs and import duties
 
@@ -224,7 +259,7 @@ Please check your shipping address at checkout. To change it, contact us before 
 
 ## Lost or damaged parcels
 
-A parcel is your responsibility once we hand it to the courier, as our [terms](/legal/terms) explain. If your tracking hasn't moved for 7 days, or your parcel arrives damaged, contact us within 48 hours of delivery: we'll give you the tracking details and invoice you need, and help you file a claim with the courier.
+If your parcel arrives damaged, record the unboxing and contact us within 48 hours of delivery: our [return policy](/legal/refunds) covers items damaged in transit. If your tracking hasn't moved for 7 days, contact us and we'll give you the tracking details and invoice you need, and help you file a claim with the courier.
 
 ${CONTACT}`,
 

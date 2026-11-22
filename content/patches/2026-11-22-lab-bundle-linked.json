@@ -1,0 +1,16 @@
+{
+  "id": "2026-11-22-lab-bundle-linked",
+  "description": "Lab Bundle takes its stock from the three products in it. Its typed saving badge goes: the store works the saving out from their prices.",
+  "operations": [
+    {
+      "op": "bundle.link",
+      "slug": "lab-bundle",
+      "items": [{ "slug": "tracecore-75t" }, { "slug": "ferrum" }, { "slug": "usb-c-data-cable", "option": "2 m" }]
+    },
+    {
+      "op": "product.update",
+      "slug": "lab-bundle",
+      "fields": { "badge": { "from": "Save $60", "to": null } }
+    }
+  ]
+}

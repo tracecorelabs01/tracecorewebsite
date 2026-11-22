@@ -40,6 +40,10 @@ export interface Product {
   specs: { label: string; value: string }[];
   inTheBox: string[];
   option?: { name: string; values: string[] };
+  /** Packed weight in grams, when set: shipping by weight uses it. */
+  weightGrams?: number;
+  /** For a bundle: what it holds. `slug` is there when the item has its own page. Stock, the "was" price and weight above all come from these. */
+  bundle?: { name: string; slug?: string; qty: number; option?: string }[];
   featured?: boolean;
   seoTitle?: string;
   seoDescription?: string;

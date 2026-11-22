@@ -31,7 +31,8 @@ export default async function OrderPage({ params }: PageProps<"/admin/orders/[id
   const isAdmin = hasRole(user, "admin");
   const emailEnabled = Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
   const units = items.reduce((n, i) => n + i.quantity, 0);
-  const restockUnits = items.reduce((n, i) => n + (i.trackInventory ? i.quantity : 0), 0);
+  // A bundle put its items' units on hold, not its own.
+  const restockUnits = items.reduce((n, i) => n + (i.components ? i.components.reduce((units, c) => units + c.quantity, 0) * i.quantity : i.trackInventory ? i.quantity : 0), 0);
   const m = (cents: number) => money(cents, order.currency);
   const copyText = orderCopyText(order, items);
   const milestones = (
@@ -91,6 +92,16 @@ export default async function OrderPage({ params }: PageProps<"/admin/orders/[id
                         <span className="font-medium text-fg">{i.productName}</span>
                       )}
                       {i.optionValue && <div className="text-xs text-muted">{i.optionValue}</div>}
+                      {i.components && (
+                        <ul className="mt-1 space-y-0.5 text-xs text-muted">
+                          {i.components.map((c) => (
+                            <li key={c.productId}>
+                              {c.quantity * i.quantity} × {c.name}
+                              {c.option && ` (${c.option})`}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                       {i.productId == null && <div className="text-xs text-dim">No longer in the catalogue</div>}
                     </Td>
                     <Td className="text-right tabular-nums">{i.quantity}</Td>

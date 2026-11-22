@@ -21,7 +21,7 @@ export default async function InventoryPage({ searchParams }: PageProps<"/admin/
 
   return (
     <>
-      <PageHeader title="Inventory" description="Set stock after a delivery or a stock count. Changes go live immediately and are recorded in the activity log." />
+      <PageHeader title="Inventory" description="Set stock after a delivery or a stock count, and each product's packed weight for shipping. Changes go live immediately and are recorded in the activity log." />
       <div className="mb-4 flex justify-end">
         <SearchBox action="/admin/inventory" defaultValue={q} placeholder="Search products" />
       </div>
@@ -35,7 +35,7 @@ export default async function InventoryPage({ searchParams }: PageProps<"/admin/
                 <Th>Product</Th>
                 <Th>Status</Th>
                 <Th>Now</Th>
-                <Th className="w-[360px]">Update stock · alert at</Th>
+                <Th className="w-[460px]">Update stock · alert at · packed weight (g)</Th>
               </tr>
             </thead>
             <tbody>
@@ -58,17 +58,24 @@ export default async function InventoryPage({ searchParams }: PageProps<"/admin/
                     <StockBadge {...p} />
                   </Td>
                   <Td>
-                    {p.trackInventory ? (
+                    {p.bundle ? (
+                      <span className="text-xs text-dim">A bundle: its stock and weight come from the products in it</span>
+                    ) : (
                       <ActionForm action={setStock.bind(null, p.id)} className="flex items-center gap-2" showStatus={false}>
-                        <Input name="stockQty" type="number" defaultValue={p.stockQty} aria-label={`Stock for ${p.name}`} className="h-8 w-24 text-xs" />
-                        <Input name="lowStockThreshold" type="number" min={0} defaultValue={p.lowStockThreshold} aria-label="Low-stock alert threshold" className="h-8 w-20 text-xs" />
+                        {p.trackInventory ? (
+                          <>
+                            <Input name="stockQty" type="number" defaultValue={p.stockQty} aria-label={`Stock for ${p.name}`} className="h-8 w-24 text-xs" />
+                            <Input name="lowStockThreshold" type="number" min={0} defaultValue={p.lowStockThreshold} aria-label="Low-stock alert threshold" className="h-8 w-20 text-xs" />
+                          </>
+                        ) : (
+                          <span className="w-[184px] text-xs text-dim">Stock not tracked{canEditProducts ? " — enable it on the product" : ""}</span>
+                        )}
+                        <Input name="weightGrams" inputMode="numeric" defaultValue={p.weightGrams ?? ""} placeholder="Weight (g)" aria-label={`Packed weight of ${p.name} in grams`} className="h-8 w-28 text-xs tabular-nums" />
                         <SubmitButton variant="secondary" size="sm">
                           Save
                         </SubmitButton>
                         <FormStatus className="mt-0 text-xs" />
                       </ActionForm>
-                    ) : (
-                      <span className="text-xs text-dim">Stock not tracked{canEditProducts ? " — enable it on the product" : ""}</span>
                     )}
                   </Td>
                 </tr>

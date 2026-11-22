@@ -27,7 +27,7 @@ A braided USB-C data cable, a thermal kit and a compact analysis workstation for
 
 - **Tested before dispatch.** Every unit is tested in our lab before dispatch.
 - **3-month warranty.** Every product carries a 3-month warranty from the purchase date, and warranty claims are handled as replacements. See the [warranty policy](/legal/warranty).
-- **Worldwide shipping.** We ship to most countries worldwide. Orders over {{freeShippingThreshold}} ship free; below that, a flat rate of {{flatShipping}} applies and is shown at checkout. See the [shipping policy](/legal/shipping).
+- **Worldwide shipping.** We ship to most countries worldwide. Orders over {{freeShippingThreshold}} ship free; below that, {{shippingRate}} applies and is shown at checkout. See the [shipping policy](/legal/shipping).
 - **Secure checkout.** Visa and Mastercard payments go through Razorpay's secure checkout.
 - **Support.** Ask us on Discord, through the [support page](/support) or by email at {{supportEmail}}.
 

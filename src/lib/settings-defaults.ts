@@ -3,12 +3,15 @@
 
 import { EMBARGOED } from "./countries";
 import type { CheckoutFee } from "./fees";
+import type { ShippingTier } from "./shipping";
 import { site } from "./site";
 
 export interface StoreSettings {
   announcements: string[];
   freeShippingThreshold: number;
   flatShipping: number;
+  /** Shipping by parcel weight (src/lib/shipping.ts). Empty: every order below the free-shipping amount pays the flat rate. */
+  shippingTiers: ShippingTier[];
   /** ISO codes of countries not offered at checkout (and left out of the shipping countries in structured data). */
   shipExcluded: string[];
   supportEmail: string;
@@ -30,6 +33,7 @@ export const defaultSettings: StoreSettings = {
   announcements: [...site.announcements],
   freeShippingThreshold: site.freeShippingThreshold,
   flatShipping: site.flatShipping,
+  shippingTiers: [],
   shipExcluded: [...EMBARGOED],
   supportEmail: site.email,
   links: { ...site.links },

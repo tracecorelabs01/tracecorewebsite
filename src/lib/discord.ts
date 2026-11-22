@@ -16,7 +16,7 @@ export async function announcePaidOrder(orderId: number) {
     const [[o], items] = await Promise.all([
       db.select().from(orders).where(eq(orders.id, orderId)).limit(1),
       db
-        .select({ productName: orderItems.productName, optionValue: orderItems.optionValue, quantity: orderItems.quantity })
+        .select({ productName: orderItems.productName, optionValue: orderItems.optionValue, quantity: orderItems.quantity, components: orderItems.components })
         .from(orderItems)
         .where(eq(orderItems.orderId, orderId))
         .orderBy(asc(orderItems.id)),

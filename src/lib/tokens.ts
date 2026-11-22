@@ -3,16 +3,19 @@
 // guides, category intros and product descriptions. Pure: no server-only import, so client components use it too.
 //
 //   {{freeShippingThreshold}}  {{flatShipping}}  {{supportEmail}}   from Settings
+//   {{shippingRate}}   what orders below the free-shipping amount pay, as words that fit either way shipping is set
+//                      up: "a flat rate of $40" or "a rate based on the parcel's weight, from $12"
 //   {{price:<product-slug>}}  {{stock:<product-slug>}}               from the catalogue (public price, "In stock"...)
 //
 // A token that can't be filled (unknown name, product not on sale) is left as written, and reported in development.
 
 import { STOCK_LABEL, type Product } from "@/lib/catalog/types";
 import type { StoreSettings } from "@/lib/settings-defaults";
+import { shippingRateText, type ShippingTier } from "@/lib/shipping";
 import { formatPrice } from "@/lib/utils";
 
 export interface TokenContext {
-  settings?: Pick<StoreSettings, "freeShippingThreshold" | "flatShipping" | "supportEmail">;
+  settings?: Pick<StoreSettings, "freeShippingThreshold" | "flatShipping" | "supportEmail"> & { shippingTiers?: ShippingTier[] };
   /** Products on sale, for {{price:...}} and {{stock:...}}. getTokenContext() in src/lib/catalog/server.ts builds the whole context. */
   products?: readonly Pick<Product, "slug" | "price" | "status">[];
 }
@@ -24,6 +27,7 @@ function tokenValue(name: string, arg: string | undefined, ctx: TokenContext): s
   if (arg === undefined) {
     if (name === "freeShippingThreshold" && settings) return formatPrice(settings.freeShippingThreshold);
     if (name === "flatShipping" && settings) return formatPrice(settings.flatShipping);
+    if (name === "shippingRate" && settings) return shippingRateText({ ...settings, shippingTiers: settings.shippingTiers ?? [] });
     if (name === "supportEmail" && settings) return settings.supportEmail;
     return undefined;
   }

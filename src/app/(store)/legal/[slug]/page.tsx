@@ -18,7 +18,7 @@ export const instant = false;
 
 const LEGAL_DESCRIPTIONS: Record<LegalSlug, string> = {
   terms: "The terms for buying from TraceCoreLab: orders, payment, worldwide shipping, the 3-month warranty and acceptable use of the hardware.",
-  refunds: "How cancellations, refunds and warranty replacements work at TraceCoreLab, including the 3-month warranty on every product.",
+  refunds: "Returns and refunds at TraceCoreLab are only accepted for defective or damaged products, reported within 48 hours of delivery with an unboxing video.",
   shipping: "TraceCoreLab shipping and delivery: worldwide tracked shipping, dispatch times, the free-shipping threshold, duties and lost parcels.",
   privacy: "How TraceCoreLab collects, uses and protects your personal data when you browse, order, sign in or contact support.",
   affiliate: "The terms of the TraceCoreLab partner program: sign-up, partner prices, commission, payouts and the rules partners agree to.",

@@ -4,6 +4,7 @@
 import { z } from "zod";
 import { MAX_CHECKOUT_FEES } from "./fees";
 import { defaultSettings, type StoreSettings } from "./settings-defaults";
+import { MAX_SHIPPING_TIERS } from "./shipping";
 
 export { defaultSettings, type StoreSettings };
 
@@ -13,6 +14,7 @@ export const storeSettingsSchema: z.ZodType<StoreSettings> = z.object({
   announcements: z.array(z.string().trim().min(1).max(140)).max(8),
   freeShippingThreshold: z.number().min(0).max(100000),
   flatShipping: z.number().min(0).max(10000),
+  shippingTiers: z.array(z.object({ upToGrams: z.number().int().min(1).max(1_000_000), price: z.number().min(0).max(10000) })).max(MAX_SHIPPING_TIERS),
   shipExcluded: z.array(z.string().regex(/^[A-Z]{2}$/)).max(250),
   supportEmail: z.string().trim().max(191),
   links: z.object({

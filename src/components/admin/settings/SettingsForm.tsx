@@ -5,10 +5,11 @@ import { useRef, useState, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { MAX_CHECKOUT_FEES, type CheckoutFee } from "@/lib/fees";
 import type { StoreSettings } from "@/lib/settings-defaults";
+import { formatWeight, MAX_SHIPPING_TIERS, tieredShipping, type ShippingTier } from "@/lib/shipping";
 import { ActionForm, Field, FormStatus, Input, Select, SubmitButton, Textarea, Toggle, type ActionState } from "@/components/admin/forms";
 import { TabPanel, Tabs } from "@/components/admin/Tabs";
 import { buttonClass, Card } from "@/components/admin/ui";
-import { cn } from "@/lib/utils";
+import { cn, formatPrice } from "@/lib/utils";
 
 const LINKS = [
   { key: "discord", label: "Discord invite", placeholder: "https://discord.gg/…" },
@@ -56,6 +57,69 @@ function FeeRows({ fees }: { fees: CheckoutFee[] }) {
   );
 }
 
+/** The weight tiers, one row each (shippingTiers.0.weight, .unit, .price…), and a weight to try them on before saving. */
+function ShippingTierRows({ tiers }: { tiers: ShippingTier[] }) {
+  const [rows, setRows] = useState(() =>
+    tiers.map((t, id) => ({ id, price: String(t.price), ...(t.upToGrams % 1000 ? { weight: String(t.upToGrams), unit: "g" } : { weight: String(t.upToGrams / 1000), unit: "kg" }) })),
+  );
+  const nextId = useRef(tiers.length);
+  const [tryKg, setTryKg] = useState("1.5");
+  const edit = (id: number, change: Partial<(typeof rows)[number]>) => setRows(rows.map((r) => (r.id === id ? { ...r, ...change } : r)));
+  // The rows as typed so far, so the example follows them before they're saved.
+  const typed = rows.flatMap((r) => {
+    const upToGrams = Math.round(Number(r.weight) * (r.unit === "kg" ? 1000 : 1));
+    const price = Number(r.price);
+    return upToGrams > 0 && r.price.trim() && price >= 0 ? [{ upToGrams, price }] : [];
+  });
+  const grams = Math.round(Number(tryKg) * 1000);
+  const example = typed.length && tryKg.trim() && grams >= 0 ? tieredShipping(typed, grams) : null;
+  return (
+    <div className="space-y-3">
+      {rows.length === 0 && <p className="text-sm text-dim">No tiers. Every order below the free-shipping amount pays the flat rate.</p>}
+      {rows.map((row, i) => (
+        <div key={row.id} className="grid gap-3 rounded-xl border border-line bg-ink-950/40 p-4 sm:grid-cols-[minmax(0,1fr)_90px_minmax(0,1fr)_auto] sm:items-start">
+          <Field label="Parcels up to" name={`shippingTiers.${i}.weight`}>
+            <Input name={`shippingTiers.${i}.weight`} value={row.weight} onChange={(e) => edit(row.id, { weight: e.target.value })} inputMode="decimal" placeholder="500" autoComplete="off" className="tabular-nums" />
+          </Field>
+          <Field label="Unit" name={`shippingTiers.${i}.unit`}>
+            <Select name={`shippingTiers.${i}.unit`} value={row.unit} onChange={(e) => edit(row.id, { unit: e.target.value })}>
+              <option value="g">g</option>
+              <option value="kg">kg</option>
+            </Select>
+          </Field>
+          <Field label="Shipping price (USD)" name={`shippingTiers.${i}.price`}>
+            <Input name={`shippingTiers.${i}.price`} value={row.price} onChange={(e) => edit(row.id, { price: e.target.value })} inputMode="decimal" placeholder="12.00" autoComplete="off" className="tabular-nums" />
+          </Field>
+          <button type="button" onClick={() => setRows(rows.filter((r) => r.id !== row.id))} aria-label={`Remove tier ${i + 1}`} className={cn(buttonClass("danger", "sm"), "sm:mt-7")}>
+            <Trash2 className="size-3.5" /> Remove
+          </button>
+        </div>
+      ))}
+      {rows.length < MAX_SHIPPING_TIERS && (
+        <button type="button" onClick={() => setRows([...rows, { id: nextId.current++, weight: "", unit: "g", price: "" }])} className={buttonClass("secondary", "sm")}>
+          <Plus className="size-3.5" /> Add a weight tier
+        </button>
+      )}
+      {typed.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-line bg-ink-950/60 p-4 text-sm">
+          <label htmlFor="try-weight" className="text-muted">
+            Check a parcel of
+          </label>
+          <Input id="try-weight" value={tryKg} onChange={(e) => setTryKg(e.target.value)} inputMode="decimal" autoComplete="off" aria-label="Parcel weight in kg" className="h-8 w-20 tabular-nums" />
+          <span className="text-muted">kg:</span>
+          {example ? (
+            <span data-shipping-example className="text-fg">
+              charged as {example.parts.map((p) => `${p.count > 1 ? `${p.count} × ` : ""}${formatWeight(p.tier.upToGrams)}`).join(" + ")} = <span className="font-mono font-semibold">{formatPrice(example.cents / 100)}</span>
+            </span>
+          ) : (
+            <span className="text-dim">enter a weight</span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function DollarInput(props: { name: string; defaultValue: number }) {
   return (
     <span className="relative block">
@@ -70,11 +134,14 @@ export function SettingsForm({
   settings,
   lastSaved,
   aside,
+  productsWithoutWeight,
 }: {
   action: (prev: ActionState, fd: FormData) => Promise<ActionState>;
   settings: StoreSettings;
   lastSaved: string | null;
   aside?: ReactNode;
+  /** Products on sale or in draft (bundles aside) with no weight set: they count as 0 g when shipping goes by weight. */
+  productsWithoutWeight: number;
 }) {
   const stats = Array.from({ length: STAT_ROWS }, (_, i) => settings.stats[i] ?? { value: 0, suffix: "", label: "" });
 
@@ -148,7 +215,7 @@ export function SettingsForm({
                   <Field label="Free shipping from" name="freeShippingThreshold" hint="Orders with a subtotal at or above this ship free. Use 0 to always ship free.">
                     <DollarInput name="freeShippingThreshold" defaultValue={settings.freeShippingThreshold} />
                   </Field>
-                  <Field label="Flat shipping rate" name="flatShipping" hint="Charged on orders below the free-shipping amount.">
+                  <Field label="Flat shipping rate" name="flatShipping" hint="Charged on orders below the free-shipping amount, unless weight tiers are set below.">
                     <DollarInput name="flatShipping" defaultValue={settings.flatShipping} />
                   </Field>
                   <Field
@@ -160,6 +227,29 @@ export function SettingsForm({
                     <Input name="shipExcluded" defaultValue={settings.shipExcluded.join(", ")} className="font-mono uppercase" />
                   </Field>
                 </div>
+              </Card>
+
+              <Card
+                title="Shipping by weight"
+                description="Charge shipping by the weight of the order instead of the flat rate. Each product's weight is set on its Stock & options tab; a bundle weighs what its items weigh."
+              >
+                <ShippingTierRows tiers={settings.shippingTiers} />
+                <p className="mt-4 text-xs text-dim">
+                  An order pays the lightest tier that holds it. An order heavier than your heaviest tier pays that tier for each full one it fills, plus the tier for what&apos;s left: with tiers up to 500 g and up to 1 kg, 1.5 kg pays the 1 kg price plus the 500 g
+                  price. Orders at or above the free-shipping amount still ship free.
+                </p>
+                {settings.shippingTiers.length > 0 && productsWithoutWeight > 0 && (
+                  <p className="mt-3 rounded-lg border border-warn/30 bg-warn/[0.06] px-3 py-2 text-xs text-fg/85">
+                    {productsWithoutWeight} product{productsWithoutWeight === 1 ? " has" : "s have"} no weight yet and count{productsWithoutWeight === 1 ? "s" : ""} as 0 g, so orders of {productsWithoutWeight === 1 ? "it" : "them"} pay the lightest tier.{" "}
+                    <Link href="/admin/inventory" className="text-amber underline-offset-4 hover:underline">
+                      Set weights on the Inventory page
+                    </Link>
+                    .
+                  </p>
+                )}
+                <p className="mt-3 text-xs text-dim">
+                  In your own text, write <code>{"{{shippingRate}}"}</code> where the shipping cost is mentioned. It reads “a flat rate of …” or “a rate based on the parcel&apos;s weight, from …”, whichever is in use.
+                </p>
               </Card>
             </TabPanel>
             <TabPanel id="checkout" className="space-y-4">

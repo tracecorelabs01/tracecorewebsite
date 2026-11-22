@@ -14,14 +14,14 @@ The full guide for the team (what everything does and how it works) is the "Trac
 | **`/intro`** | Admins post an introduction to the bot (what it does, the commands) in a channel. |
 | **`/payment`** | How to pay: on the website, by card through Razorpay. |
 | **Transcripts** | Closing a ticket DMs the customer an HTML transcript; deleting saves one to the log channel. Records are kept, so `/ticketstats` keeps its history. |
-| **AI assistant** | Answers in new tickets straight away and keeps helping until the team writes, presses Claim or the customer presses **Talk to a human**. `/ask` answers anyone privately; `/summary` sums up a ticket for staff. Runs on DeepSeek, answers only from the website's live products, prices, stock, shipping, payment and FAQ (`ai.py`, `cogs/assistant.py`). |
+| **AI assistant** | Answers in new tickets straight away and keeps helping until the team writes, presses Claim or the customer presses **Talk to a human**. `/ask` answers anyone privately; `/summary` sums up a ticket for staff. Runs on DeepSeek, answers only from the website's live products, prices, stock, shipping, payment, FAQ and policies (the full text of every policy page, so an edit on the website reaches it within a minute) (`ai.py`, `cogs/assistant.py`). |
 | **Customer role** | Given automatically when someone verifies a paid order (order number + its email). |
 | **Idle tickets** | Waiting on the customer for a day: a reminder. Another day: closed, transcript sent. |
 | **`/help`** | Customers see their commands; staff see everything. |
 
 New paid orders are announced in a staff channel by the **website** (a Discord webhook), so that works even if the bot is offline. See "Connect the website" below.
 
-Warranty dates follow the FAQ: 3 months on everything, counted from the purchase date (`src/lib/warranty.ts` on the website). Defective or damaged items are replaced, not refunded.
+Warranty dates follow the FAQ: 3 months on everything, counted from the purchase date (`src/lib/warranty.ts` on the website). Returns and refunds are only for defective or damaged products reported within 48 hours of delivery with an unboxing video; after that the warranty replaces defective items.
 
 ## 1. Discord Developer Portal
 

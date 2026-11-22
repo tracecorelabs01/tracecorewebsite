@@ -4,6 +4,8 @@ import { and, asc, desc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 import { categories as categoriesT, getDb, isDbConfigured, productImages, products as productsT, reviews as reviewsT, settings as settingsT, slugRedirects } from "@/db";
 import { categories as demoCategories, products as demoProducts } from "@/data/products";
 import { reviews as demoReviews, ratingSummary as demoSummary } from "@/data/reviews";
+import { bundleStock, partsPriceCents, partsWeightGrams } from "@/lib/bundles";
+import { loadBundles } from "@/lib/catalog/bundles";
 import { isRazorpayConfigured, razorpayCardNetworks } from "@/lib/razorpay";
 import { defaultSettings, resolveSettings, type StoreSettings } from "@/lib/settings";
 import type { PublicSettings } from "@/lib/settings-defaults";
@@ -158,7 +160,7 @@ async function loadCatalog(): Promise<Catalog> {
   cacheLife(STOREFRONT_CACHE);
 
   const db = getDb();
-  const [cats, rows, images, ratings] = await Promise.all([
+  const [cats, rows, images, ratings, bundles] = await Promise.all([
     db.select(CATEGORY_COLUMNS).from(categoriesT).orderBy(asc(categoriesT.sortOrder), asc(categoriesT.id)),
     db.select(PRODUCT_COLUMNS).from(productsT).where(eq(productsT.status, "active")).orderBy(asc(productsT.sortOrder), asc(productsT.id)),
     db.select().from(productImages).orderBy(asc(productImages.sortOrder), asc(productImages.id)),
@@ -168,6 +170,7 @@ async function loadCatalog(): Promise<Catalog> {
       .from(reviewsT)
       .where(and(eq(reviewsT.status, "approved"), inArray(reviewsT.source, FIRST_PARTY_REVIEW_SOURCES)))
       .groupBy(reviewsT.productId),
+    loadBundles(db),
   ]);
 
   const catById = new Map(cats.map((c) => [c.id, c]));
@@ -181,6 +184,11 @@ async function loadCatalog(): Promise<Catalog> {
     const art: ArtKey = (ART_KEYS as readonly string[]).includes(row.artKey ?? "") ? (row.artKey as ArtKey) : "placeholder";
     const rating = ratingById.get(row.id);
     const tracked = row.trackInventory && !row.allowBackorder;
+    // A bundle's stock, "was" price and weight are its items': it has none of its own.
+    const parts = bundles.get(row.id);
+    const separately = parts ? partsPriceCents(parts) : 0;
+    const compareAtCents = parts ? (separately > row.priceCents ? separately : null) : row.compareAtCents;
+    const weightGrams = parts ? partsWeightGrams(parts) : row.weightGrams;
     return {
       slug: row.slug,
       name: row.name,
@@ -188,10 +196,11 @@ async function loadCatalog(): Promise<Catalog> {
       category: cat?.slug ?? "other",
       categoryLabel: cat?.name ?? "Other",
       price: row.priceCents / 100,
-      compareAt: row.compareAtCents ? row.compareAtCents / 100 : undefined,
+      compareAt: compareAtCents ? compareAtCents / 100 : undefined,
       badge: row.badge ?? undefined,
-      status: stockStatus(row),
-      maxQty: tracked ? Math.max(0, row.stockQty) : undefined,
+      ...(parts ? bundleStock(parts) : { status: stockStatus(row), maxQty: tracked ? Math.max(0, row.stockQty) : undefined }),
+      weightGrams: weightGrams || undefined,
+      bundle: parts?.map((p) => ({ name: p.name, slug: p.status === "active" ? p.slug : undefined, qty: p.quantity, option: p.option ?? undefined })),
       rating: rating ? Math.round(Number(rating.average) * 10) / 10 : 0,
       reviewCount: rating ? Number(rating.count) : 0,
       visual: gallery[0] ?? { kind: "art", art },

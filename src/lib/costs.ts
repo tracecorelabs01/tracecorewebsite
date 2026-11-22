@@ -61,3 +61,12 @@ export function saleCosts(fields: CostField[], sale: { totalCents: number; lines
 }
 
 export const totalCost = (costs: CostLine[]) => costs.reduce((sum, c) => sum + c.cents, 0);
+
+/**
+ * `qty` of a bundle sold for `lineTotalCents`, as the cost sums see it: a bundle costs what its items cost, so it
+ * counts as one line per item, each with its share of the bundle's price (by what the items cost separately).
+ */
+export function bundleCostLines<T extends { quantity: number; priceCents: number }>(parts: T[], qty: number, lineTotalCents: number) {
+  const separately = parts.reduce((sum, p) => sum + p.priceCents * p.quantity, 0);
+  return parts.map((part) => ({ part, qty: part.quantity * qty, lineTotalCents: separately ? (lineTotalCents * part.priceCents * part.quantity) / separately : lineTotalCents / parts.length }));
+}

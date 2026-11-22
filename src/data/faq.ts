@@ -38,11 +38,11 @@ export const faqGroups: FaqGroup[] = [
     items: [
       {
         q: "How much is shipping?",
-        a: "Shipping is free worldwide on orders over {{freeShippingThreshold}}. Orders below that pay a flat rate of {{flatShipping}}, shown at checkout before you pay.",
+        a: "Shipping is free worldwide on orders over {{freeShippingThreshold}}. Orders below that pay {{shippingRate}}, shown at checkout before you pay.",
       },
       {
         q: "Do you ship internationally?",
-        a: "Yes. We ship worldwide by tracked express courier, including the US, Canada, the UK, every EU country and the Gulf states. Shipping is free on orders over {{freeShippingThreshold}}; below that a flat rate applies and is shown at checkout. [Worldwide shipping](/shipping) lists every country, delivery times and what you pay on arrival.",
+        a: "Yes. We ship worldwide by tracked express courier, including the US, Canada, the UK, every EU country and the Gulf states. Shipping is free on orders over {{freeShippingThreshold}}; below that {{shippingRate}} applies and is shown at checkout. [Worldwide shipping](/shipping) lists every country, delivery times and what you pay on arrival.",
       },
       {
         q: "How long does delivery take?",
@@ -94,11 +94,11 @@ export const faqGroups: FaqGroup[] = [
     items: [
       {
         q: "What warranty do you offer?",
-        a: "Every product has a 3-month warranty from the purchase date. Defective or damaged products are replaced, not refunded: warranty claims are replacements only. Damage that happens in transit is a claim with the courier, which we'll help you file.",
+        a: "Every product has a 3-month warranty from the purchase date. Warranty claims are replacements: a product that develops a fault in normal use is replaced. A defective or damaged product reported within 48 hours of delivery is covered by the return policy as well.",
       },
       {
         q: "What's your return policy?",
-        a: "Returns are handled as warranty claims, up to 3 months after the purchase date. Open a warranty ticket in our Discord or contact us with your order number, and if the item is defective or damaged we'll send you a replacement. We don't give refunds on returns. See the refund policy for full details.",
+        a: "Returns and refunds are only accepted for defective or damaged products, with video proof. Record one continuous video of the sealed parcel being opened, and email us within 48 hours of delivery with your order number and the video. If the product has no fault, we don't accept a return or give a refund. See the return policy for full details.",
       },
       {
         q: "How do I contact support?",

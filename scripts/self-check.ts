@@ -1,9 +1,12 @@
-// Assertion checks for the content guard, the token filler, the product cost maths and partner terms. Run: npm run self-check
+// Assertion checks for the content guard, the token filler, the product cost maths, partner terms, shipping by weight
+// and bundles. Run: npm run self-check
 import assert from "node:assert/strict";
 import { customerPrice, discountStops, earnsPerUnit, generalTerms, resolveTerms, type Layer, type Rule } from "../src/lib/affiliate-terms";
+import { bundleStock, partsPriceCents, partsWeightGrams } from "../src/lib/bundles";
 import { findBlocked, findLiteralPrices } from "../src/lib/content-guard";
-import { parseCost, saleCosts, totalCost, type CostField } from "../src/lib/costs";
+import { bundleCostLines, parseCost, saleCosts, totalCost, type CostField } from "../src/lib/costs";
 import { feesTotal, orderFees } from "../src/lib/fees";
+import { shippingCents, tieredShipping } from "../src/lib/shipping";
 import { fillTokens } from "../src/lib/tokens";
 
 // Content guard: blocked wording is caught, ordinary hardware wording is not.
@@ -82,5 +85,43 @@ assert.deepEqual(discountStops([{ regularCents: 14999, floorCents: 13124 }]), [0
 assert.equal(discountStops([{ regularCents: 1899, floorCents: 1519 }]).at(-1), 2000);
 assert.equal(customerPrice(14999, 13124, null), 13124);
 assert.deepEqual(discountStops([{ regularCents: 14999, floorCents: 14999 }]), [0]);
+
+// Shipping by weight: the owner's example. Up to 500 g costs x ($12), up to 1 kg costs y ($20), so 1.5 kg is x + y.
+const tiers = [{ upToGrams: 1000, price: 20 }, { upToGrams: 500, price: 12 }];
+const byWeight = (grams: number) => tieredShipping(tiers, grams).cents;
+assert.equal(byWeight(300), 1200);
+assert.equal(byWeight(500), 1200);
+assert.equal(byWeight(501), 2000);
+assert.equal(byWeight(1000), 2000);
+assert.equal(byWeight(1500), 3200); // 1 kg + 500 g
+assert.equal(byWeight(2000), 4000); // 2 × 1 kg, nothing left over
+assert.equal(byWeight(2300), 5200); // 2 × 1 kg + 300 g
+assert.equal(byWeight(1700), 4000); // 1 kg + 700 g, which is the 1 kg tier again
+assert.equal(byWeight(0), 1200); // no weight set yet: the lightest tier
+assert.deepEqual(tieredShipping(tiers, 1500).parts.map((p) => [p.tier.upToGrams, p.count]), [[1000, 1], [500, 1]]);
+const rates = { freeShippingThreshold: 600, flatShipping: 40, shippingTiers: tiers };
+assert.equal(shippingCents(rates, { subtotalCents: 23000, weightGrams: 1500 }), 3200);
+assert.equal(shippingCents(rates, { subtotalCents: 60000, weightGrams: 1500 }), 0); // free from the threshold up, whatever it weighs
+assert.equal(shippingCents({ ...rates, shippingTiers: [] }, { subtotalCents: 23000, weightGrams: 1500 }), 4000); // no tiers: the flat rate
+assert.match(fillTokens("pay {{shippingRate}}", { settings: { ...settings, shippingTiers: tiers } }), /^pay a rate based on the parcel's weight, from \$12(\.00)?$/);
+assert.match(fillTokens("pay {{shippingRate}}", { settings }), /^pay a flat rate of \$35(\.00)?$/);
+
+// Bundles: stock, the one-by-one price and weight all come from the items. Two cards and one cable per bundle.
+const part = { priceCents: 0, weightGrams: null, trackInventory: true, allowBackorder: false, lowStockThreshold: 2 };
+const card = { ...part, quantity: 2, priceCents: 10000, weightGrams: 300, stockQty: 9 };
+const cable = { ...part, quantity: 1, priceCents: 1500, weightGrams: 80, stockQty: 3 };
+assert.deepEqual(bundleStock([card, cable]), { status: "in-stock", maxQty: 3 }); // the cable runs out first
+assert.deepEqual(bundleStock([{ ...card, stockQty: 5 }, cable]), { status: "in-stock", maxQty: 2 }); // 5 cards make 2 bundles
+assert.deepEqual(bundleStock([card, { ...cable, stockQty: 2 }]), { status: "low-stock", maxQty: 2 });
+assert.deepEqual(bundleStock([card, { ...cable, stockQty: 0 }]), { status: "sold-out", maxQty: 0 });
+assert.deepEqual(bundleStock([{ ...card, stockQty: 1 }, cable]), { status: "sold-out", maxQty: 0 }); // one card can't fill a bundle of two
+assert.deepEqual(bundleStock([card, { ...cable, stockQty: 0, allowBackorder: true }]), { status: "preorder", maxQty: 4 });
+assert.deepEqual(bundleStock([card, { ...cable, stockQty: 1, allowBackorder: true }]), { status: "in-stock", maxQty: 4 }); // low, but it takes pre-orders
+assert.deepEqual(bundleStock([{ ...card, trackInventory: false }, { ...cable, trackInventory: false }]), { status: "in-stock", maxQty: undefined });
+assert.equal(partsPriceCents([card, cable]), 21500);
+assert.equal(partsWeightGrams([card, cable, { ...cable, weightGrams: null }]), 680);
+// A bundle costs what its items cost: one sold for $180 shares that price out by the items' own prices ($200 and $15).
+const shares = bundleCostLines([card, cable], 1, 18000);
+assert.deepEqual(shares.map((l) => [l.qty, Math.round(l.lineTotalCents)]), [[2, 16744], [1, 1256]]);
 
 console.log("self-check passed");

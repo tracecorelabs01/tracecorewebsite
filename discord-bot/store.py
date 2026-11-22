@@ -67,5 +67,5 @@ async def finish_discord_link(discord_id: int, email: str, code: str, username: 
 
 
 async def get_knowledge() -> dict:
-    """Products with live prices and stock, shipping, payment methods, the setup discount and the FAQ."""
+    """Products with live prices and stock, shipping, payment methods, the setup discount, the FAQ and every policy."""
     return await _ok("GET", "/api/bot/knowledge")

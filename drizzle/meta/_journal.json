@@ -113,6 +113,13 @@
       "when": 1794767296324,
       "tag": "0015_partner_link_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "5",
+      "when": 1795335348890,
+      "tag": "0016_bundles_and_weights",
+      "breakpoints": true
     }
   ]
 }

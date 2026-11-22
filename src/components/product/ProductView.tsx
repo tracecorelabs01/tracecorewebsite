@@ -10,6 +10,7 @@ import { Accordion, Badge, Kicker, Price, QuantityStepper, StatusDot, Stars } fr
 import { EASE_EXPO, Reveal, RevealLines, Tilt, pauseOffscreen } from "@/components/ui/motion";
 import { useCart } from "@/lib/cart-store";
 import { usePrice } from "@/lib/partner-pricing";
+import { shippingRateText } from "@/lib/shipping";
 import { useStoreSettings } from "@/components/layout/StoreSettings";
 import { useUi } from "@/lib/ui-store";
 import { cn, formatPrice } from "@/lib/utils";
@@ -67,8 +68,8 @@ export function ProductView({ product, related, details }: { product: Product; r
 
   const perks = [
     { Icon: Truck, title: `Free shipping over ${formatPrice(settings.freeShippingThreshold)}`, text: "Dispatched within one business day" },
-    { Icon: ShieldCheck, title: `${WARRANTY_MONTHS}-month warranty`, text: "Defective or damaged? We replace it" },
-    { Icon: RotateCcw, title: "Returns under warranty", text: `Within ${WARRANTY_MONTHS} months of purchase` },
+    { Icon: ShieldCheck, title: `${WARRANTY_MONTHS}-month warranty`, text: "A fault in normal use? We replace it" },
+    { Icon: RotateCcw, title: "Returns and refunds", text: "Only for defective or damaged items, with an unboxing video" },
     { Icon: Headphones, title: "24/7 support", text: "On Discord, day or night" },
   ];
 
@@ -191,6 +192,28 @@ export function ProductView({ product, related, details }: { product: Product; r
                   .
                 </p>
                 <p className="mt-6 whitespace-pre-line leading-relaxed text-fg/80">{product.summary}</p>
+                {product.bundle && (
+                  <div className="mt-6 rounded-2xl border border-line bg-ink-900/60 p-5">
+                    <p className="type-kicker text-dim">In this bundle</p>
+                    <ul className="mt-3 space-y-2 text-sm">
+                      {product.bundle.map((item) => (
+                        <li key={item.name} className="flex items-baseline gap-3">
+                          <span className="font-mono text-dim">{item.qty} ×</span>
+                          <span>
+                            {item.slug ? (
+                              <Link href={`/product/${item.slug}`} className="underline underline-offset-4 transition-colors hover:text-blaze">
+                                {item.name}
+                              </Link>
+                            ) : (
+                              item.name
+                            )}
+                            {item.option && <span className="text-muted"> · {item.option}</span>}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
 
               {product.option && (
@@ -312,7 +335,7 @@ export function ProductView({ product, related, details }: { product: Product; r
                   },
                   {
                     q: "Shipping & returns",
-                    a: `Orders placed on business days usually leave our lab within 24 hours. Shipping is free over ${formatPrice(settings.freeShippingThreshold)}; below that a flat ${formatPrice(settings.flatShipping)} applies. Returns are warranty claims: within ${WARRANTY_MONTHS} months of purchase, defective or damaged items are replaced (not refunded).`,
+                    a: `Orders placed on business days usually leave our lab within 24 hours. Shipping is free over ${formatPrice(settings.freeShippingThreshold)}; below that ${shippingRateText(settings)} applies. Returns and refunds are only accepted for defective or damaged products, reported within 48 hours of delivery with a video of the parcel being opened. After that, the ${WARRANTY_MONTHS}-month warranty replaces defective items.`,
                   },
                 ]}
               />

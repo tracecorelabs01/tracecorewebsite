@@ -21,6 +21,10 @@ export const instant = false;
 /** Which way each sort runs, for the arrow on its column header. */
 const SORT_DIRECTION: Record<ProductSort, "up" | "down"> = { name: "up", "price-asc": "up", "price-desc": "down", stock: "up", updated: "down", newest: "down" };
 
+/** The crossed-out "was" price as the store shows it: a bundle's is what its items cost one by one, when that is more. */
+const wasCents = (p: { priceCents: number; compareAtCents: number | null; bundle: { separatelyCents: number } | null }) =>
+  p.bundle ? (p.bundle.separatelyCents > p.priceCents ? p.bundle.separatelyCents : null) : p.compareAtCents;
+
 export default async function ProductsPage({ searchParams }: PageProps<"/admin/products">) {
   await requireAdmin("admin");
   const sp = await searchParams;
@@ -70,9 +74,14 @@ export default async function ProductsPage({ searchParams }: PageProps<"/admin/p
         title="Products"
         description={total ? `Showing ${first}–${first + rows.length - 1} of ${total} product${total === 1 ? "" : "s"}${filtered ? " matching your filters" : ""}` : "No products to show"}
         actions={
-          <LinkButton href="/admin/products/new">
-            <Plus className="size-4" /> New product
-          </LinkButton>
+          <>
+            <LinkButton href="/admin/products/new?bundle=1#bundle" variant="secondary">
+              <Plus className="size-4" /> New bundle
+            </LinkButton>
+            <LinkButton href="/admin/products/new">
+              <Plus className="size-4" /> New product
+            </LinkButton>
+          </>
         }
       />
       {param(sp.deleted) && <p className="mb-4 rounded-xl border border-line bg-ink-900/70 px-4 py-3 text-sm text-muted">Product deleted.</p>}
@@ -169,6 +178,11 @@ export default async function ProductsPage({ searchParams }: PageProps<"/admin/p
                             {p.name}
                           </Link>
                           {p.featured && <Star className="size-3.5 shrink-0 fill-amber text-amber" aria-label="Featured on homepage" />}
+                          {p.bundle && (
+                            <Badge tone="neutral" className="normal-case">
+                              Bundle
+                            </Badge>
+                          )}
                         </div>
                         <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px] text-dim">
                           /{p.slug}
@@ -196,7 +210,7 @@ export default async function ProductsPage({ searchParams }: PageProps<"/admin/p
                       </Td>
                       <Td className="text-right tabular-nums">
                         {money(p.priceCents)}
-                        {p.compareAtCents ? <div className="text-xs text-dim line-through">{money(p.compareAtCents)}</div> : null}
+                        {wasCents(p) ? <div className="text-xs text-dim line-through">{money(wasCents(p)!)}</div> : null}
                       </Td>
                       <Td className="text-right text-xs text-dim">{shortDate(p.updatedAt)}</Td>
                     </tr>

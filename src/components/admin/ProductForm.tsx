@@ -4,9 +4,13 @@ import { useId, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { ART_KEYS } from "@/lib/catalog/types";
 import { centsToInput } from "@/lib/admin/format";
+import type { BundleChoice } from "@/lib/admin/products";
+import { partsWeightGrams } from "@/lib/bundles";
+import { formatWeight } from "@/lib/shipping";
 import { plainText } from "@/lib/markdown";
 import { metaDescription } from "@/lib/seo";
 import { cn } from "@/lib/utils";
+import { BundleEditor, type BundleRow } from "./BundleEditor";
 import { ActionForm, Field, FormStatus, Input, Select, SubmitButton, Textarea, Toggle, useActionForm, type ActionState } from "./forms";
 import { ProductCosts, type ProductCostSetup } from "./ProductCosts";
 import { SeoFields } from "./SeoFields";
@@ -66,6 +70,7 @@ type ProductRow = {
   stockQty: number;
   lowStockThreshold: number;
   allowBackorder: boolean;
+  weightGrams: number | null;
   summary: string | null;
   highlights: string[] | null;
   specs: { label: string; value: string }[] | null;
@@ -96,7 +101,11 @@ type ProductFormProps = {
   action: (prev: ActionState, fd: FormData) => Promise<ActionState>;
   product?: ProductRow;
   categories: { id: number; name: string }[];
+  /** The category a new product starts in (the Bundles category, when it's being made as a bundle). */
+  defaultCategoryId?: number;
   costs: ProductCostSetup;
+  /** What this product holds if it's a bundle, the products it can hold, and the bundles it is itself an item of. */
+  bundle: { choices: BundleChoice[]; items: BundleRow[]; inBundles: { id: number; name: string }[] };
 };
 
 /** The product editor, a tab per part. `photos` (the image manager) is left out until the product has been saved. */
@@ -105,10 +114,11 @@ export function ProductForm({ photos, ...props }: ProductFormProps & { photos?: 
     <Tabs
       tabs={[
         { id: "details", label: "Details" },
+        { id: "bundle", label: "Bundle" },
         { id: "costs", label: "Costs & profit" },
         ...(photos ? [{ id: "photos", label: "Photos" }] : []),
         { id: "content", label: "Page content" },
-        { id: "stock", label: "Stock & options" },
+        { id: "stock", label: "Stock, weight & options" },
         { id: "seo", label: "SEO & feeds" },
       ]}
     >
@@ -118,9 +128,17 @@ export function ProductForm({ photos, ...props }: ProductFormProps & { photos?: 
   );
 }
 
-function ProductFields({ action, product: p, categories, costs }: ProductFormProps) {
-  // Kept in state for the profit preview on the Costs tab.
+function ProductFields({ action, product: p, categories, defaultCategoryId, costs, bundle }: ProductFormProps) {
+  // Kept in state for the profit preview on the Costs tab and the saving on the Bundle tab.
   const [price, setPrice] = useState(centsToInput(p?.priceCents));
+  const [weight, setWeight] = useState(p?.weightGrams == null ? "" : String(p.weightGrams));
+  const [items, setItems] = useState(bundle.items);
+  // A bundle's stock, weight and costs are its items': the fields for its own are put away while it holds any.
+  const parts = items.flatMap((i) => {
+    const product = bundle.choices.find((c) => c.id === i.productId);
+    return product ? [{ ...product, quantity: i.quantity }] : [];
+  });
+  const isBundle = parts.length > 0;
   // Photos save on their own, so on that tab the form and its Save button step aside, keeping anything typed.
   const onPhotos = useActiveTab() === "photos";
   return (
@@ -150,15 +168,19 @@ function ProductFields({ action, product: p, categories, costs }: ProductFormPro
                 <Field label="Price (USD)" name="price">
                   <Input name="price" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="279.00" required />
                 </Field>
-                <Field label="Compare-at price" name="compareAt" hint="Optional. Shows as a strikethrough “was” price.">
+                <Field label="Compare-at price" name="compareAt" hint={isBundle ? "Not used for a bundle: its “was” price is what its products cost bought one by one." : "Optional. Shows as a strikethrough “was” price."}>
                   <Input name="compareAt" inputMode="decimal" defaultValue={centsToInput(p?.compareAtCents)} placeholder="319.00" />
                 </Field>
               </div>
             </Card>
           </TabPanel>
 
+          <TabPanel id="bundle">
+            <BundleEditor choices={bundle.choices} items={items} onChange={setItems} price={price} onPrice={setPrice} inBundles={bundle.inBundles} />
+          </TabPanel>
+
           <TabPanel id="costs">
-            <ProductCosts price={price} {...costs} />
+            <ProductCosts price={price} weightGrams={isBundle ? partsWeightGrams(parts) : Math.max(0, Math.trunc(Number(weight)) || 0)} parts={isBundle ? parts : undefined} {...costs} />
           </TabPanel>
 
           <TabPanel id="content" className="space-y-4">
@@ -200,20 +222,36 @@ function ProductFields({ action, product: p, categories, costs }: ProductFormPro
           </TabPanel>
 
           <TabPanel id="stock" className="space-y-4">
-            <Card title="Inventory">
-              <div className="grid gap-5 sm:grid-cols-2">
-                <div className="space-y-4 sm:col-span-2">
-                  <Toggle name="trackInventory" label="Track stock" description="Count units and stop selling at zero." defaultChecked={p?.trackInventory ?? true} />
-                  <Toggle name="allowBackorder" label="Allow pre-orders" description="Keep selling when stock hits zero (shows “Pre-order”)." defaultChecked={p?.allowBackorder ?? false} />
-                </div>
-                <Field label="Units in stock" name="stockQty">
-                  <Input name="stockQty" type="number" defaultValue={p?.stockQty ?? 0} />
-                </Field>
-                <Field label="Low-stock alert at" name="lowStockThreshold" hint="Shows “Low stock” at or below this.">
-                  <Input name="lowStockThreshold" type="number" min={0} defaultValue={p?.lowStockThreshold ?? 5} />
-                </Field>
-              </div>
-            </Card>
+            {isBundle ? (
+              <Card title="Inventory and weight">
+                <p className="text-sm text-muted">
+                  This is a bundle, so it has no stock or weight of its own. It is in stock while every product in it is, each order takes those products out of stock, and it weighs what they weigh together ({formatWeight(partsWeightGrams(parts))}). See the Bundle tab.
+                </p>
+              </Card>
+            ) : (
+              <>
+                <Card title="Inventory">
+                  <div className="grid gap-5 sm:grid-cols-2">
+                    <div className="space-y-4 sm:col-span-2">
+                      <Toggle name="trackInventory" label="Track stock" description="Count units and stop selling at zero." defaultChecked={p?.trackInventory ?? true} />
+                      <Toggle name="allowBackorder" label="Allow pre-orders" description="Keep selling when stock hits zero (shows “Pre-order”)." defaultChecked={p?.allowBackorder ?? false} />
+                    </div>
+                    <Field label="Units in stock" name="stockQty">
+                      <Input name="stockQty" type="number" defaultValue={p?.stockQty ?? 0} />
+                    </Field>
+                    <Field label="Low-stock alert at" name="lowStockThreshold" hint="Shows “Low stock” at or below this.">
+                      <Input name="lowStockThreshold" type="number" min={0} defaultValue={p?.lowStockThreshold ?? 5} />
+                    </Field>
+                  </div>
+                </Card>
+
+                <Card title="Shipping weight" description="Used when shipping is charged by weight (Settings > Shipping).">
+                  <Field label="Weight with packaging (grams)" name="weightGrams" hint="What one unit weighs packed and ready to ship, e.g. 450. Leave blank until you know it: it then counts as 0 g." className="sm:max-w-xs">
+                    <Input name="weightGrams" inputMode="numeric" value={weight} onChange={(e) => setWeight(e.target.value)} placeholder="450" autoComplete="off" className="tabular-nums" />
+                  </Field>
+                </Card>
+              </>
+            )}
 
             <Card title="Options" description="E.g. Bracket: Full height / Low profile. Leave empty for no options.">
               <div className="grid gap-4 sm:grid-cols-2">
@@ -266,7 +304,7 @@ function ProductFields({ action, product: p, categories, costs }: ProductFormPro
                 </Select>
               </Field>
               <Field label="Category" name="categoryId">
-                <Select name="categoryId" defaultValue={p?.categoryId ?? ""}>
+                <Select name="categoryId" defaultValue={p?.categoryId ?? defaultCategoryId ?? ""}>
                   <option value="">Uncategorised</option>
                   {categories.map((c) => (
                     <option key={c.id} value={c.id}>

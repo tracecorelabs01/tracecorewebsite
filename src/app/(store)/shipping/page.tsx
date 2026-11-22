@@ -8,6 +8,7 @@ import { getStoreSettings } from "@/lib/catalog/server";
 import { ALL_COUNTRIES, shipCountries } from "@/lib/countries";
 import { breadcrumbLd } from "@/lib/jsonld";
 import { pageMetadata } from "@/lib/seo";
+import { formatWeight, shippingRateText } from "@/lib/shipping";
 import { formatPrice } from "@/lib/utils";
 
 // Where the store ships, region by region with every country named, and what buyers pay on arrival. Countries come
@@ -28,6 +29,8 @@ export default async function ShippingPage() {
   const excluded = settings.shipExcluded.map((c) => NAME.get(c)).filter(Boolean);
   const regions = SHIPPING_REGIONS.map((r) => ({ ...r, countries: r.codes.filter((c) => shipTo.has(c)).map((c) => NAME.get(c) as string) })).filter((r) => r.countries.length);
   const freeOver = settings.freeShippingThreshold > 0 ? formatPrice(settings.freeShippingThreshold) : null;
+  // Lightest first, as Settings keeps them.
+  const tiers = settings.shippingTiers;
 
   const facts = [
     { Icon: Globe2, title: `${shipTo.size} countries`, text: "Tracked express shipping to every country listed at checkout." },
@@ -36,7 +39,7 @@ export default async function ShippingPage() {
     {
       Icon: Receipt,
       title: freeOver ? `Free over ${freeOver}` : "Free shipping",
-      text: freeOver ? `Below that, a flat ${formatPrice(settings.flatShipping)} anywhere in the world. Prices in USD.` : "On every order, anywhere in the world. Prices in USD.",
+      text: freeOver ? `Below that, orders pay ${shippingRateText(settings)}, wherever they go. Prices in USD.` : "On every order, anywhere in the world. Prices in USD.",
     },
   ];
 
@@ -74,13 +77,35 @@ export default async function ShippingPage() {
         </nav>
       </section>
 
+      {freeOver && tiers.length > 0 && (
+        <section className="container-x pb-16">
+          <div className="rounded-3xl border border-line bg-ink-900/60 p-6 md:p-8">
+            <h2 className="font-display text-3xl uppercase">Shipping rates by weight</h2>
+            <p className="mt-4 text-muted">
+              Orders under {freeOver} pay shipping by the packed weight of everything in the order, to any country we ship to. Checkout shows the exact amount before you pay.
+            </p>
+            <ul className="mt-5 divide-y divide-line border-y border-line text-sm">
+              {tiers.map((t) => (
+                <li key={t.upToGrams} className="flex items-baseline justify-between gap-4 py-3">
+                  <span className="text-fg/85">Up to {formatWeight(t.upToGrams)}</span>
+                  <span className="font-mono">{formatPrice(t.price)}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-4 text-sm text-muted">
+              An order heavier than {formatWeight(tiers.at(-1)!.upToGrams)} pays the {formatWeight(tiers.at(-1)!.upToGrams)} rate for each full {formatWeight(tiers.at(-1)!.upToGrams)}, plus the rate for the weight left over.
+            </p>
+          </div>
+        </section>
+      )}
+
       <section className="container-x grid gap-4 pb-16">
         {regions.map((r) => (
           <article key={r.id} id={r.id} className="scroll-mt-28 rounded-3xl border border-line bg-ink-900/60 p-6 md:p-8">
             <h2 className="font-display text-3xl uppercase">Shipping to {r.name}</h2>
             <p className="mt-4 text-muted">
               Orders to {r.countries.length === 1 ? r.countries[0] : "these countries"} ship by tracked express courier, usually within 1 business day of payment, and
-              typically arrive 3 to 7 business days after dispatch. {freeOver ? `Shipping is free on orders over ${freeOver}; below that it is a flat ${formatPrice(settings.flatShipping)}.` : "Shipping is free."}
+              typically arrive 3 to 7 business days after dispatch. {freeOver ? `Shipping is free on orders over ${freeOver}; below that it is ${shippingRateText(settings)}.` : "Shipping is free."}
             </p>
             <p className="mt-3 text-muted">{r.taxes}</p>
             {r.countries.length > 1 && (

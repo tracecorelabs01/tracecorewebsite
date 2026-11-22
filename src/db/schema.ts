@@ -121,6 +121,8 @@ export const products = mysqlTable(
     stockQty: int("stock_qty").notNull().default(0),
     lowStockThreshold: int("low_stock_threshold").notNull().default(5),
     allowBackorder: boolean("allow_backorder").notNull().default(false),
+    /** Packed weight in grams, for shipping by weight. Null: not set yet (counts as 0). A bundle's weight is its items'. */
+    weightGrams: int("weight_grams"),
     summary: text("summary"),
     highlights: jsonCol<string[]>("highlights"),
     specs: jsonCol<Spec[]>("specs"),
@@ -150,6 +152,32 @@ export const products = mysqlTable(
     index("products_category_idx").on(t.categoryId),
   ],
 );
+
+/**
+ * What a bundle contains. A product with rows here is a bundle: it has no stock of its own, it sells for as long as
+ * every item is in stock, and an order of it takes its items out of stock (src/lib/bundles.ts).
+ */
+export const productBundleItems = mysqlTable(
+  "product_bundle_items",
+  {
+    id: id(),
+    bundleId: int("bundle_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+    // Restrict: deleting an item must never quietly shrink a bundle that still sells at the bundle's price.
+    productId: int("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "restrict" }),
+    quantity: int("quantity").notNull().default(1),
+    /** Which of the item's options the bundle ships with, when the item has options. */
+    optionValue: varchar("option_value", { length: 80 }),
+    sortOrder: int("sort_order").notNull().default(0),
+  },
+  (t) => [uniqueIndex("product_bundle_items_uq").on(t.bundleId, t.productId), index("product_bundle_items_product_idx").on(t.productId)],
+);
+
+/** A bundle's contents as ordered, kept on the order line: stock goes back to these, whatever the bundle holds later. */
+export type OrderedComponent = { productId: number; name: string; option?: string; quantity: number };
 
 /** File bytes as a MEDIUMBLOB (up to 16 MB). */
 const mediumBlob = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "mediumblob" });
@@ -304,6 +332,8 @@ export const orders = mysqlTable(
     country: varchar("country", { length: 80 }).notNull(),
     subtotalCents: int("subtotal_cents").notNull(),
     shippingCents: int("shipping_cents").notNull().default(0),
+    /** The items' packed weight in grams, as shipping was worked out from it. Null on orders placed before weights. */
+    weightGrams: int("weight_grams"),
     discountCents: int("discount_cents").notNull().default(0),
     /** Checkout fees charged on this order (Settings > Checkout & payments), included in the total. Null: none. */
     fees: jsonCol<{ name: string; cents: number }[]>("fees"),
@@ -350,6 +380,8 @@ export const orderItems = mysqlTable(
     unitPriceCents: int("unit_price_cents").notNull(),
     quantity: int("quantity").notNull(),
     lineTotalCents: int("line_total_cents").notNull(),
+    /** For a bundle: what one of it held when ordered (quantities per bundle). Null for an ordinary product. */
+    components: jsonCol<OrderedComponent[]>("components"),
   },
   (t) => [index("order_items_order_idx").on(t.orderId), index("order_items_product_idx").on(t.productId)],
 );

@@ -1,5 +1,5 @@
 """The AI assistant: answers customers from the website's live store data (products, prices, stock, shipping, payment,
-FAQ) using DeepSeek, and sees an order only after it's verified with its order number and email. No Discord here:
+FAQ, policies) using DeepSeek, and sees an order only after it's verified with its order number and email. No Discord here:
 cogs/assistant.py decides when to answer and posts the replies. Off without DEEPSEEK_API_KEY."""
 import asyncio
 import json
@@ -27,9 +27,10 @@ class Unavailable(Exception):
     """The assistant can't answer right now (switched off, over a limit, or a service is down). The message is safe to show."""
 
 
-RULES = """You are {bot}, the AI assistant for {brand} ({url}) in its Discord server. You help customers with products, orders, shipping, payment, warranty and setup.
+RULES = """You are {bot}, the AI assistant for {brand} ({url}) in its Discord server. You help customers with products, orders, shipping, payment, returns, warranty and setup.
 
 Rules:
+- Returns, refunds, cancellations, warranty, shipping, privacy and terms: answer only from POLICIES in the STORE DATA, in your own short words, and link that policy's page. Never say a return, refund or replacement is possible in a case the policy doesn't allow, and never soften a condition it sets (a time limit, proof it asks for).
 - Answer only from the STORE DATA below, the ticket details, and orders verified with lookup_order. If the answer isn't there, say you're not sure and that the team will help. Never guess prices, stock, specs, compatibility, delivery times or policies.
 - Stock is In stock, Low stock, Pre-order or Sold out. Never give stock numbers. "Up to N per order" is the most one order can hold right now: for more, don't suggest splitting it into several orders; say the team can help (a Reseller ticket for bulk).
 - Be brief: a few sentences or a short list, under 120 words unless the customer asks for more. Friendly, plain language. Link a product's page when you recommend it. Reply in the customer's language.
@@ -107,7 +108,8 @@ def render_facts(d: dict) -> str:
     store_info, ship = d["store"], d["shipping"]
     lines = [
         f"Store: {store_info['name']}, {store_info['url']}. Prices in {store_info['currency']}. Support: 24/7 on Discord, or email {store_info['supportEmail']}.",
-        f"Shipping: {_money(ship['flatFee'])} flat, free on orders over {_money(ship['freeOver'])}.",
+        # "summary" is the store's own sentence: it covers shipping by weight, which a flat fee alone can't.
+        f"Shipping: {ship['summary']}" if ship.get("summary") else f"Shipping: {_money(ship['flatFee'])} flat, free on orders over {_money(ship['freeOver'])}.",
         f"Payment, on the website's checkout only: {'; '.join(methods) or 'not available right now'}.",
     ]
     if d.get("setupDiscountPercent"):
@@ -139,6 +141,11 @@ def render_facts(d: dict) -> str:
 
     lines.append("\nFAQ")
     lines += [f"Q: {f['q']}\nA: {f['a']}" for f in d["faq"]]
+
+    # Every policy in full, as its page on the website reads right now (absent on a website older than this bot).
+    if d.get("policies"):
+        lines.append("\nPOLICIES")
+        lines += [f"=== {p['name']} ({p['url']}) ===\n{p['text'].strip()}" for p in d["policies"]]
     return "\n".join(lines)
 
 

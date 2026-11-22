@@ -43,7 +43,7 @@ export default async function LegalPagesPage({ searchParams }: PageProps<"/admin
             <Textarea name="body" defaultValue={body} rows={28} spellCheck className="font-mono text-[13px] leading-relaxed" aria-label={LEGAL_DOCS[slug]} />
             <p className="text-xs text-dim">
               <code>## Title</code> starts a section · <code>- </code> starts a bullet · a blank line starts a new paragraph · <code>**bold**</code> ·{" "}
-              <code>[text](https://link)</code> · <code>{"{{supportEmail}}"}</code>, <code>{"{{freeShippingThreshold}}"}</code> and <code>{"{{flatShipping}}"}</code> show the values from Settings.
+              <code>[text](https://link)</code> · <code>{"{{supportEmail}}"}</code>, <code>{"{{freeShippingThreshold}}"}</code>, <code>{"{{flatShipping}}"}</code> and <code>{"{{shippingRate}}"}</code> (what orders below the free-shipping amount pay, in words) show the values from Settings.
             </p>
             <SubmitButton pendingText="Saving…">Save</SubmitButton>
           </ActionForm>

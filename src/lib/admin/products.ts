@@ -1,6 +1,9 @@
 import "server-only";
-import { and, asc, count, desc, eq, gt, isNull, like, lte, or, sql } from "drizzle-orm";
-import { categories, getDb, productImages, products } from "@/db";
+import { and, asc, count, desc, eq, gt, isNull, like, lte, ne, notInArray, or, sql } from "drizzle-orm";
+import { categories, getDb, productBundleItems, productImages, products } from "@/db";
+import { bundleStock, partsPriceCents } from "@/lib/bundles";
+import { loadBundles } from "@/lib/catalog/bundles";
+import { productCostValues } from "./costs";
 
 export const PAGE_SIZE = 25;
 
@@ -87,7 +90,7 @@ export async function listProducts({
   const all = statusCounts.reduce((n, s) => n + s.n, 0);
   const byCategoryCount = Object.fromEntries(categoryCounts.map((c) => [c.categoryId ?? "none", c.n])) as Record<string, number>;
   return {
-    rows,
+    rows: await withBundleStock(rows),
     total,
     pageCount: Math.max(1, Math.ceil(total / PAGE_SIZE)),
     counts: { ...counts, all } as Record<string, number>,
@@ -95,12 +98,78 @@ export async function listProducts({
   };
 }
 
+/**
+ * Rows with `bundle` set on the bundles among them: how many of it its items' stock can make right now (StockBadge
+ * shows that in place of the row's own stock, which a bundle doesn't have). The database's own stock filter and
+ * sorting see a bundle as uncounted.
+ */
+async function withBundleStock<T extends { id: number }>(rows: T[]) {
+  const bundles = await loadBundles(
+    getDb(),
+    rows.map((r) => r.id),
+  );
+  return rows.map((r) => {
+    const parts = bundles.get(r.id);
+    // `separatelyCents`: what its items cost one by one, which the store shows as the bundle's "was" price.
+    return { ...r, bundle: parts ? { ...bundleStock(parts), separatelyCents: partsPriceCents(parts) } : null };
+  });
+}
+
 export async function getProductForEdit(id: number) {
   const db = getDb();
   const [product] = await db.select().from(products).where(eq(products.id, id)).limit(1);
   if (!product) return null;
-  const images = await db.select().from(productImages).where(eq(productImages.productId, id)).orderBy(asc(productImages.sortOrder), asc(productImages.id));
-  return { product, images };
+  const [images, bundleItems, inBundles] = await Promise.all([
+    db.select().from(productImages).where(eq(productImages.productId, id)).orderBy(asc(productImages.sortOrder), asc(productImages.id)),
+    db
+      .select({ productId: productBundleItems.productId, quantity: productBundleItems.quantity, option: productBundleItems.optionValue })
+      .from(productBundleItems)
+      .where(eq(productBundleItems.bundleId, id))
+      .orderBy(asc(productBundleItems.sortOrder), asc(productBundleItems.id)),
+    // The bundles this product is an item of: it can't become a bundle itself, or be deleted, while it is.
+    db.select({ id: products.id, name: products.name }).from(productBundleItems).innerJoin(products, eq(productBundleItems.bundleId, products.id)).where(eq(productBundleItems.productId, id)),
+  ]);
+  return { product, images, bundleItems, inBundles };
+}
+
+/** The products a bundle can hold (any product that isn't itself a bundle), with what the bundle editor shows and adds up. */
+export async function listBundleChoices(exceptId?: number) {
+  const db = getDb();
+  const [rows, bundleIds, costs] = await Promise.all([
+    db
+      .select({
+        id: products.id,
+        name: products.name,
+        status: products.status,
+        category: categories.slug,
+        priceCents: products.priceCents,
+        weightGrams: products.weightGrams,
+        trackInventory: products.trackInventory,
+        allowBackorder: products.allowBackorder,
+        stockQty: products.stockQty,
+        lowStockThreshold: products.lowStockThreshold,
+        optionName: products.optionName,
+        optionValues: products.optionValues,
+      })
+      .from(products)
+      .leftJoin(categories, eq(products.categoryId, categories.id))
+      // Archived products too (the editor labels them): one that is already in a bundle must stay visible there.
+      .orderBy(asc(products.name)),
+    db.selectDistinct({ id: productBundleItems.bundleId }).from(productBundleItems),
+    productCostValues(),
+  ]);
+  const bundles = new Set(bundleIds.map((b) => b.id));
+  return rows.filter((r) => r.id !== exceptId && !bundles.has(r.id)).map((r) => ({ ...r, optionValues: r.optionName ? (r.optionValues ?? []) : [], costs: costs.get(r.id) ?? {} }));
+}
+export type BundleChoice = Awaited<ReturnType<typeof listBundleChoices>>[number];
+
+/** Products (bundles aside, archived ones aside) with no weight set: they count as 0 g when shipping goes by weight. */
+export async function countProductsWithoutWeight() {
+  const [{ n }] = await getDb()
+    .select({ n: count() })
+    .from(products)
+    .where(and(isNull(products.weightGrams), ne(products.status, "archived"), notInArray(products.id, getDb().select({ id: productBundleItems.bundleId }).from(productBundleItems))));
+  return n;
 }
 
 export async function listCategories() {
@@ -115,7 +184,7 @@ export async function listCategories() {
 
 export async function listInventory(q?: string) {
   const db = getDb();
-  return db
+  const rows = await db
     .select({
       id: products.id,
       name: products.name,
@@ -125,8 +194,10 @@ export async function listInventory(q?: string) {
       allowBackorder: products.allowBackorder,
       stockQty: products.stockQty,
       lowStockThreshold: products.lowStockThreshold,
+      weightGrams: products.weightGrams,
     })
     .from(products)
     .where(q ? or(like(products.name, `%${q}%`), like(products.slug, `%${q}%`)) : undefined)
     .orderBy(sql`${products.trackInventory} desc`, asc(products.stockQty), asc(products.name));
+  return withBundleStock(rows);
 }

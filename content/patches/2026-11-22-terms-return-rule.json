@@ -1,0 +1,42 @@
+{
+  "id": "2026-11-22-terms-return-rule",
+  "description": "Saved Terms of service: returns and refunds only for defective or damaged products, reported within 48 hours of delivery with an unboxing video.",
+  "operations": [
+    {
+      "op": "legal.replace",
+      "doc": "terms",
+      "find": "Returns are handled as warranty claims, up to 3 months after the purchase date, and a defective or damaged product is replaced, not refunded. Refunds are only given for orders cancelled before they ship.",
+      "replace": "Returns and refunds are only accepted for defective or damaged products, reported within 48 hours of delivery with an unboxing video. We don't accept returns or give refunds for products that have no fault. Orders can be cancelled for a full refund before they ship."
+    },
+    {
+      "op": "legal.replace",
+      "doc": "terms",
+      "find": "We replace the product. Returns are handled as warranty claims, and we don't refund them.",
+      "replace": "We replace the product. Returns and refunds are only for defective or damaged products reported within 48 hours of delivery with an unboxing video: see our [return and refund policy](/legal/refunds)."
+    },
+    {
+      "op": "legal.replace",
+      "doc": "terms",
+      "find": "We only accept replacement requests for defective or damaged products, not refund requests.",
+      "replace": "A warranty claim is a replacement, not a refund. Returns and refunds are only for defective or damaged products reported within 48 hours of delivery with an unboxing video, as our [return and refund policy](/legal/refunds) explains."
+    },
+    {
+      "op": "legal.replace",
+      "doc": "terms",
+      "find": "contact us within 48 hours of delivery, and no later than 7 days, with your order number and photos of",
+      "replace": "contact us within 48 hours of delivery with your order number, your unboxing video and photos of"
+    },
+    {
+      "op": "legal.replace",
+      "doc": "terms",
+      "find": "Damage that happened in transit is a carrier claim, not a manufacturing defect, so it isn't covered by the warranty below. We'll help you file it and, where we can, file it on your behalf.",
+      "replace": "Damage that happened in transit isn't a manufacturing defect, so it isn't covered by the warranty below. A product that arrives damaged, reported within 48 hours of delivery with an unboxing video, is covered by our [return and refund policy](/legal/refunds), whatever the section above says about risk in transit. For a lost or delayed parcel, we'll help you file the carrier claim and, where we can, file it on your behalf."
+    },
+    {
+      "op": "legal.replace",
+      "doc": "terms",
+      "find": "This is handled as a carrier claim",
+      "replace": "This isn't a warranty claim. Report it within 48 hours of delivery with your unboxing video"
+    }
+  ]
+}

@@ -12,6 +12,7 @@ import { STORE_SETTINGS_KEY } from "@/lib/admin/settings";
 import { requireAdmin } from "@/lib/auth/session";
 import { TAGS } from "@/lib/catalog/server";
 import { resolveSettings, storeSettingsSchema, type StoreSettings } from "@/lib/settings";
+import { MAX_SHIPPING_TIERS } from "@/lib/shipping";
 
 const STAT_ROWS = 4;
 const LINK_KEYS = ["discord", "x", "youtube", "tiktok"] as const;
@@ -21,6 +22,7 @@ const SECTIONS: Record<keyof StoreSettings, string> = {
   announcements: "announcements",
   freeShippingThreshold: "free-shipping threshold",
   flatShipping: "flat shipping",
+  shippingTiers: "shipping by weight",
   shipExcluded: "countries we don't ship to",
   supportEmail: "support email",
   links: "links",
@@ -57,6 +59,10 @@ function readForm(fd: FormData): Omit<StoreSettings, "setupDiscountPercent"> {
     announcements: lines(fd.get("announcements")),
     freeShippingThreshold: dollars(fd.get("freeShippingThreshold")),
     flatShipping: dollars(fd.get("flatShipping")),
+    // One row per tier on the form, numbered from 0, each a weight in g or kg and a price.
+    shippingTiers: Array.from({ length: MAX_SHIPPING_TIERS }, (_, i) => `shippingTiers.${i}`)
+      .filter((row) => fd.has(`${row}.weight`))
+      .map((row) => ({ upToGrams: Math.round(num(fd.get(`${row}.weight`)) * (fd.get(`${row}.unit`) === "kg" ? 1000 : 1)), price: dollars(fd.get(`${row}.price`)) })),
     shipExcluded: [...new Set(str(fd.get("shipExcluded")).toUpperCase().split(/[\s,;]+/).filter(Boolean))],
     supportEmail: str(fd.get("supportEmail")),
     links: Object.fromEntries(LINK_KEYS.map((k) => [k, str(fd.get(`links.${k}`))])) as StoreSettings["links"],
@@ -79,6 +85,9 @@ function readForm(fd: FormData): Omit<StoreSettings, "setupDiscountPercent"> {
 function describeIssue(issue: z.core.$ZodIssue): [string, string] {
   const [top, index] = issue.path;
   if (top === "shipExcluded") return [top, "Use two-letter country codes (like RU or IR), separated by commas."];
+  if (top === "shippingTiers" && typeof index === "number") {
+    return issue.path[2] === "price" ? [`${top}.${index}.price`, "Enter a price in dollars, 0 or more."] : [`${top}.${index}.weight`, "Enter a weight above 0, up to 1,000 kg."];
+  }
   if (top === "announcements") {
     const noun = LIST_NOUNS[top];
     if (issue.code === "too_big" && issue.origin === "array") return [top, `Add up to ${issue.maximum} ${noun}s, one per line.`];
@@ -123,13 +132,17 @@ export async function saveSettings(_prev: ActionState, fd: FormData): Promise<Ac
     const url = input.links[k];
     if (url && !fieldErrors[`links.${k}`] && !isWebUrl(url)) fieldErrors[`links.${k}`] = "Use a full link starting with https://";
   }
+  input.shippingTiers.forEach((t, i) => {
+    if (input.shippingTiers.findIndex((o) => o.upToGrams === t.upToGrams) < i) fieldErrors[`shippingTiers.${i}.weight`] ??= "Another tier already ends at this weight.";
+  });
   input.stats.forEach((s, i) => {
     const first = input.stats.findIndex((o) => o.label.toLowerCase() === s.label.toLowerCase());
     if (s.label && first < i) fieldErrors[`stats.${i}.label`] ??= `Stat ${first + 1} already uses this label.`;
   });
   if (!parsed.success || Object.keys(fieldErrors).length) return { ok: false, message: "Please fix the highlighted fields.", fieldErrors };
 
-  const data = parsed.data;
+  // Tiers are kept lightest first, however they were typed.
+  const data = { ...parsed.data, shippingTiers: [...parsed.data.shippingTiers].sort((a, b) => a.upToGrams - b.upToGrams) };
   if (row) await db.update(settings).set({ value: data }).where(eq(settings.key, STORE_SETTINGS_KEY));
   else await db.insert(settings).values({ key: STORE_SETTINGS_KEY, value: data }).onDuplicateKeyUpdate({ set: { value: data } });
   updateTag(TAGS.settings);

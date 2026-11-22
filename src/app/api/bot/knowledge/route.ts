@@ -1,22 +1,32 @@
 // Live store facts for the Discord bot's AI assistant (discord-bot/ai.py): every product on sale with its price and
-// stock, shipping, payment methods, the setup discount and the FAQ. Same data the shop shows, refreshed the same way.
+// stock, shipping, payment methods, the setup discount, the FAQ and every policy. Same data the shop shows, refreshed the same way.
 // Authenticated with BOT_API_KEY as a bearer token.
 
 import { faqGroups } from "@/data/faq";
 import { authorizedBot } from "@/lib/bot-api";
 import { getCatalog, getPublicSettings } from "@/lib/catalog/server";
+import { getLegalDoc, LEGAL_DOCS, type LegalSlug } from "@/lib/legal";
 import { MAX_QTY, STOCK_LABEL } from "@/lib/catalog/types";
+import { shippingRateText } from "@/lib/shipping";
 import { site } from "@/lib/site";
 import { fillTokens } from "@/lib/tokens";
+import { formatPrice } from "@/lib/utils";
 import { WARRANTY_MONTHS } from "@/lib/warranty";
 
 export async function GET(req: Request) {
   if (!authorizedBot(req)) return Response.json({ error: "unauthorized" }, { status: 401 });
 
-  const [{ products, categories }, settings] = await Promise.all([getCatalog(), getPublicSettings()]);
+  const policySlugs = Object.keys(LEGAL_DOCS) as LegalSlug[];
+  const [{ products, categories }, settings, policies] = await Promise.all([getCatalog(), getPublicSettings(), Promise.all(policySlugs.map(getLegalDoc))]);
   return Response.json({
     store: { name: site.name, url: site.url, currency: site.currency, supportEmail: settings.supportEmail },
-    shipping: { flatFee: settings.flatShipping, freeOver: settings.freeShippingThreshold },
+    shipping: {
+      flatFee: settings.flatShipping,
+      freeOver: settings.freeShippingThreshold,
+      // Shipping by weight, when it's set up (the flat fee then isn't charged), and the sentence that says it either way.
+      byWeight: settings.shippingTiers.map((t) => ({ upToGrams: t.upToGrams, price: t.price })),
+      summary: `Free on orders over ${formatPrice(settings.freeShippingThreshold)}. Below that, ${shippingRateText(settings)}, shown at checkout before paying.`,
+    },
     // "razorpay" plus the card networks it takes, and "paypal" / "crypto" only while they're switched on.
     payments: settings.payments,
     setupDiscountPercent: settings.setupDiscountPercent,
@@ -42,6 +52,13 @@ export async function GET(req: Request) {
       inTheBox: p.inTheBox,
     })),
     faq: faqGroups.flatMap((g) => g.items.map((i) => ({ topic: g.label, q: i.q, a: fillTokens(i.a, { settings }) }))),
+    // Every policy in full, as its page shows it (the text saved in the admin, or its draft), with links made absolute.
+    // The assistant answers returns, refunds, warranty, shipping and terms questions from these, so a policy edit reaches it.
+    policies: policySlugs.map((slug, i) => ({
+      name: LEGAL_DOCS[slug],
+      url: `${site.url}/legal/${slug}`,
+      text: fillTokens(policies[i].body, { settings }).replaceAll("](/", `](${site.url}/`),
+    })),
     pages: {
       shop: `${site.url}/shop`,
       setupBuilder: `${site.url}/shop#build`,

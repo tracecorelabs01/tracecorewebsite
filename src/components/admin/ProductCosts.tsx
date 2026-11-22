@@ -3,8 +3,9 @@
 import { useState } from "react";
 import Link from "next/link";
 import { money, parseCents } from "@/lib/admin/format";
-import { COST_KIND_HINTS, costInput, formatCost, parseCost, saleCosts, totalCost, type CostField, type CostValues } from "@/lib/costs";
+import { bundleCostLines, COST_KIND_HINTS, costInput, formatCost, parseCost, saleCosts, totalCost, type CostField, type CostValues } from "@/lib/costs";
 import { feesTotal, orderFees, type CheckoutFee } from "@/lib/fees";
+import { formatWeight, shippingCents, type ShippingSettings } from "@/lib/shipping";
 import { cn } from "@/lib/utils";
 import { Field, Input } from "./forms";
 import { Card } from "./ui";
@@ -14,13 +15,22 @@ export type ProductCostSetup = {
   /** This product's own values (none for a new product). */
   values: CostValues;
   /** Store shipping and checkout fees, to work out what a customer pays for one of these on its own. */
-  shipping: { flatCents: number; freeOverCents: number };
+  shipping: ShippingSettings;
   fees: CheckoutFee[];
 };
 
+type Props = ProductCostSetup & {
+  price: string;
+  /** The packed weight as it stands on the form: shipping by weight is charged on it. */
+  weightGrams: number;
+  /** For a bundle: its items, each with its own costs. A bundle costs what they cost, so it has no cost fields to fill in. */
+  parts?: { quantity: number; priceCents: number; costs: CostValues }[];
+};
+
 /** The product's costs (Expenses > Product costs) and the profit on one sold on its own, worked out as you type. */
-export function ProductCosts({ price, fields, values, shipping, fees }: ProductCostSetup & { price: string }) {
+export function ProductCosts({ price, weightGrams, parts, fields, values, shipping, fees }: Props) {
   const [inputs, setInputs] = useState<Record<number, string>>(() => Object.fromEntries(fields.map((f) => [f.id, costInput(values[f.id])])));
+  const bundle = Boolean(parts?.length);
 
   if (!fields.length) {
     return (
@@ -42,39 +52,53 @@ export function ProductCosts({ price, fields, values, shipping, fees }: ProductC
     if (v !== null && !Number.isNaN(v)) own[f.id] = v;
   }
   const priceCents = parseCents(price) || 0;
-  const shippingCents = priceCents >= shipping.freeOverCents ? 0 : shipping.flatCents;
-  const feeLines = orderFees(fees, priceCents + shippingCents);
-  const paid = priceCents + shippingCents + feesTotal(feeLines);
-  const costs = saleCosts(fields, { totalCents: paid, lines: [{ values: own, qty: 1, lineTotalCents: priceCents }] });
+  const shippingCharged = shippingCents(shipping, { subtotalCents: priceCents, weightGrams });
+  const feeLines = orderFees(fees, priceCents + shippingCharged);
+  const paid = priceCents + shippingCharged + feesTotal(feeLines);
+  const lines = bundle ? bundleCostLines(parts!, 1, priceCents).map((l) => ({ values: l.part.costs, qty: l.qty, lineTotalCents: l.lineTotalCents })) : [{ values: own, qty: 1, lineTotalCents: priceCents }];
+  const costs = saleCosts(fields, { totalCents: paid, lines });
   const profit = paid - totalCost(costs);
 
   return (
-    <Card title="Costs" description="Fill these in once. Every order of this product then has its costs and profit worked out automatically. Leave one blank to use its default.">
-      <div className="grid gap-4 sm:grid-cols-2">
-        {fields.map((f) => (
-          <Field
-            key={f.id}
-            label={`${f.name} (${f.kind === "percent" ? "%" : "USD"})`}
-            name={`cost:${f.id}`}
-            hint={`${COST_KIND_HINTS[f.kind]}${f.defaultValue != null ? ` Default: ${formatCost(f.kind, f.defaultValue)}.` : ""}`}
-          >
-            <Input
+    <Card
+      title="Costs"
+      description={
+        bundle
+          ? "A bundle costs what its items cost, so there is nothing to fill in here: set the costs on each item. The profit below follows the bundle's price and items as you change them."
+          : "Fill these in once. Every order of this product then has its costs and profit worked out automatically. Leave one blank to use its default."
+      }
+    >
+      {/* Not drawn for a bundle, so saving leaves any costs it had before it became one untouched. */}
+      {!bundle && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          {fields.map((f) => (
+            <Field
+              key={f.id}
+              label={`${f.name} (${f.kind === "percent" ? "%" : "USD"})`}
               name={`cost:${f.id}`}
-              inputMode="decimal"
-              value={inputs[f.id] ?? ""}
-              onChange={(e) => setInputs({ ...inputs, [f.id]: e.target.value })}
-              placeholder={f.defaultValue != null ? costInput(f.defaultValue) : "0.00"}
-              autoComplete="off"
-              className="tabular-nums"
-            />
-          </Field>
-        ))}
-      </div>
-      <div className="mt-5 rounded-xl border border-line bg-ink-950/60 p-4 text-sm">
+              hint={`${COST_KIND_HINTS[f.kind]}${f.defaultValue != null ? ` Default: ${formatCost(f.kind, f.defaultValue)}.` : ""}`}
+            >
+              <Input
+                name={`cost:${f.id}`}
+                inputMode="decimal"
+                value={inputs[f.id] ?? ""}
+                onChange={(e) => setInputs({ ...inputs, [f.id]: e.target.value })}
+                placeholder={f.defaultValue != null ? costInput(f.defaultValue) : "0.00"}
+                autoComplete="off"
+                className="tabular-nums"
+              />
+            </Field>
+          ))}
+        </div>
+      )}
+      <div className={cn("rounded-xl border border-line bg-ink-950/60 p-4 text-sm", !bundle && "mt-5")}>
         <p className="mb-3 text-xs text-dim">One of these ordered on its own</p>
         <dl className="space-y-1.5 tabular-nums">
           <Row label="Price" value={money(priceCents)} />
-          <Row label={shippingCents ? "Shipping charged" : "Shipping charged (free over the threshold)"} value={money(shippingCents)} />
+          <Row
+            label={!shippingCharged ? "Shipping charged (free over the threshold)" : shipping.shippingTiers.length ? `Shipping charged (${formatWeight(weightGrams)})` : "Shipping charged"}
+            value={money(shippingCharged)}
+          />
           {feeLines.map((f, i) => (
             <Row key={i} label={`${f.name} charged`} value={money(f.cents)} />
           ))}

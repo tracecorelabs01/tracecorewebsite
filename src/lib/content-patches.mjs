@@ -19,12 +19,15 @@ const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ANNOUNCEMENT_MAX = 140;
 const GUIDE_SECTIONS = ["dma", "fuser", "input", "reference"];
 const GUIDE_KINDS = ["guide", "comparison", "glossary"];
+/** The policies of src/lib/legal.ts (LEGAL_DOCS), saved in settings as legal:<slug>. */
+const LEGAL_SLUGS = ["terms", "refunds", "shipping", "privacy", "affiliate", "warranty"];
 
 // Fields a patch may change. `optional` fields are also written when they're empty now, whatever "from" says.
 const text = (max, more = {}) => ({ kind: "text", max, ...more });
 const PRODUCT_FIELDS = {
   name: text(160, { required: true }),
   tagline: text(255, { notNull: true }),
+  badge: text(40),
   summary: text(65535),
   highlights: { kind: "list" },
   specs: { kind: "specs" },
@@ -185,6 +188,37 @@ const OPERATIONS = {
     }
   },
 
+  // Makes a product that was sold as a bundle with a stock number of its own into a linked bundle: it takes its stock,
+  // weight and costs from the products in it (product_bundle_items), like a bundle built in the admin. All or nothing:
+  // a bundle linked to only some of its products would report the wrong stock.
+  "bundle.link": async (conn, op, result) => {
+    const where = `bundle ${op.slug}`;
+    const skip = (why) => void result.skipped.push(`${where}: ${why}`);
+    const [[bundle]] = await conn.query("SELECT id FROM products WHERE slug = ? FOR UPDATE", [op.slug]);
+    if (!bundle) return skip("no product with this slug");
+    const [[linked]] = await conn.query("SELECT COUNT(*) AS n FROM product_bundle_items WHERE bundle_id = ? OR product_id = ?", [bundle.id, bundle.id]);
+    if (linked.n) return skip("it is already a bundle, or an item of one (set up in the admin; never overwritten)");
+    const [rows] = await conn.query(
+      "SELECT p.id, p.slug, p.option_name, p.option_values, (SELECT COUNT(*) FROM product_bundle_items b WHERE b.bundle_id = p.id) AS holds FROM products p WHERE p.slug IN (?)",
+      [op.items.map((i) => i.slug)],
+    );
+    const bySlug = new Map(rows.map((r) => [r.slug, r]));
+    const values = [];
+    for (const [sortOrder, item] of op.items.entries()) {
+      const p = bySlug.get(item.slug);
+      if (!p) return skip(`no product ${item.slug}`);
+      if (p.holds) return skip(`${item.slug} is a bundle itself`);
+      const choices = p.option_name ? ((typeof p.option_values === "string" ? JSON.parse(p.option_values) : p.option_values) ?? []) : [];
+      const option = item.option && choices.includes(item.option) ? item.option : null;
+      if (item.option && !option) result.skipped.push(`${where}: ${item.slug} has no option ${JSON.stringify(item.option)} (linked without one)`);
+      values.push([bundle.id, p.id, item.quantity ?? 1, option, sortOrder]);
+    }
+    await conn.query("INSERT INTO product_bundle_items (bundle_id, product_id, quantity, option_value, sort_order) VALUES ?", [values]);
+    // As the admin saves a bundle: nothing of its own to count or weigh.
+    await conn.query("UPDATE products SET track_inventory = 0, allow_backorder = 0, stock_qty = 0, weight_grams = NULL, content_updated_at = UTC_TIMESTAMP() WHERE id = ?", [bundle.id]);
+    result.applied.push(`${where}: linked to ${op.items.map((i) => `${i.quantity ?? 1} x ${i.slug}`).join(", ")}`);
+  },
+
   // Literal find and replace (no patterns) inside the announcement bar messages saved in Settings.
   "settings.announcements.replace": async (conn, op, result) => {
     const where = "settings announcements";
@@ -216,6 +250,25 @@ const OPERATIONS = {
     });
     if (!found) result.skipped.push(`${where}: no message contains ${JSON.stringify(op.find)}`);
     if (changed) await conn.query("UPDATE settings SET value = ? WHERE `key` = 'store'", [JSON.stringify({ ...value, announcements: next })]);
+  },
+
+  // Find and replace of exact wording (no patterns) inside a policy the owner saved in the admin (Legal pages). A policy that
+  // was never saved shows its draft from src/lib/legal.ts, which changes with the code, so there is nothing to patch.
+  // Written only when the text is there exactly once: wording the owner has changed since is left alone.
+  "legal.replace": async (conn, op, result) => {
+    const where = `legal ${op.doc}: ${preview(op.find)}`;
+    const key = `legal:${op.doc}`;
+    const [[row]] = await conn.query("SELECT value FROM settings WHERE `key` = ? FOR UPDATE", [key]);
+    const value = typeof row?.value === "string" ? JSON.parse(row.value) : row?.value;
+    if (typeof value?.body !== "string") return void result.skipped.push(`${where} (this policy isn't saved in the admin; the store shows the built-in draft)`);
+    if (value.body.includes(op.replace)) return void result.skipped.push(`${where} (already has the new text)`);
+    // The words in order, however the saved text wraps its lines.
+    const words = op.find.trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const pattern = new RegExp(words.join("\\s+"), "g");
+    const found = value.body.match(pattern)?.length ?? 0;
+    if (found !== 1) return void result.skipped.push(`${where} (${found ? `found ${found} times` : "not found: the saved text differs"})`);
+    await conn.query("UPDATE settings SET value = ? WHERE `key` = ?", [JSON.stringify({ ...value, body: value.body.replace(pattern, () => op.replace) }), key]);
+    result.applied.push(where);
   },
 
   // Adds a published guide from content/guides/<slug>.md unless that slug exists (a guide is never overwritten).
@@ -362,6 +415,25 @@ async function validateOperation(op, where, guidesDir) {
       allowKeys(op, ["op", "slug", "fields"], where);
       check(typeof op.slug === "string" && SLUG.test(op.slug), where, '"slug" must be a category slug');
       validateFields(op.fields, CATEGORY_FIELDS, where);
+      return op;
+    case "bundle.link": {
+      allowKeys(op, ["op", "slug", "items"], where);
+      check(typeof op.slug === "string" && SLUG.test(op.slug), where, '"slug" must be a product slug');
+      check(Array.isArray(op.items) && op.items.length > 0 && op.items.length <= 20, where, '"items" must list 1 to 20 products');
+      for (const item of op.items) {
+        check(item && typeof item.slug === "string" && SLUG.test(item.slug) && item.slug !== op.slug, where, 'each item needs the "slug" of another product');
+        allowKeys(item, ["slug", "quantity", "option"], `${where}, item ${item.slug}`);
+        check(item.quantity === undefined || (Number.isInteger(item.quantity) && item.quantity >= 1 && item.quantity <= 99), `${where}, item ${item.slug}`, '"quantity" must be a whole number from 1 to 99');
+        check(item.option === undefined || (typeof item.option === "string" && item.option && item.option.length <= 80), `${where}, item ${item.slug}`, '"option" must be text up to 80 characters');
+      }
+      check(new Set(op.items.map((i) => i.slug)).size === op.items.length, where, "a product can be in the bundle once (raise its quantity instead)");
+      return op;
+    }
+    case "legal.replace":
+      allowKeys(op, ["op", "doc", "find", "replace"], where);
+      check(LEGAL_SLUGS.includes(op.doc), where, `"doc" must be one of ${LEGAL_SLUGS.join(", ")}`);
+      check(typeof op.find === "string" && op.find.trim() !== "", where, '"find" must be non-empty text');
+      check(typeof op.replace === "string" && op.replace !== op.find, where, '"replace" must be text that differs from "find"');
       return op;
     case "settings.announcements.replace":
       allowKeys(op, ["op", "find", "replace", "where_contains"], where);

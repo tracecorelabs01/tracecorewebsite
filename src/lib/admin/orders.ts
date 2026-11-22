@@ -1,6 +1,7 @@
 import "server-only";
 import { and, asc, count, desc, eq, like, or, sql, sum } from "drizzle-orm";
 import { adminUsers, affiliates, getDb, ORDER_STATUSES, orderEvents, orderItems, orders, PAYMENT_STATUSES, products } from "@/db";
+import type { OrderedComponent } from "@/db/schema";
 
 export const PAGE_SIZE = 25;
 /** Row cap for CSV exports. */
@@ -42,8 +43,13 @@ export function addressLines(o: Pick<typeof orders.$inferSelect, "firstName" | "
  */
 export function orderCopyText(
   o: Pick<typeof orders.$inferSelect, "number" | "firstName" | "lastName" | "phone" | "email" | "address1" | "address2" | "city" | "region" | "postalCode" | "country">,
-  items: { productName: string; optionValue: string | null; quantity: number }[],
+  items: { productName: string; optionValue: string | null; quantity: number; components?: OrderedComponent[] | null }[],
 ) {
+  // A bundle is followed by what to pack for it, in total for the quantity ordered.
+  const itemLines = (i: (typeof items)[number]) => [
+    `${i.quantity} x ${i.productName}${i.optionValue ? ` (${i.optionValue})` : ""}`,
+    ...(i.components ?? []).map((c) => `   - ${c.quantity * i.quantity} x ${c.name}${c.option ? ` (${c.option})` : ""}`),
+  ];
   return [
     `Order Number: ${o.number}`,
     "",
@@ -59,9 +65,9 @@ export function orderCopyText(
     `Postal Code: ${o.postalCode}`,
     "",
     "Order Details",
-    ...items.map((i) => `${i.quantity} x ${i.productName}${i.optionValue ? ` (${i.optionValue})` : ""}`),
+    ...items.flatMap(itemLines),
   ]
-    .map((line) => line.trim())
+    .map((line) => line.trimEnd())
     .join("\n");
 }
 
@@ -143,6 +149,8 @@ export async function getOrder(id: number) {
         unitPriceCents: orderItems.unitPriceCents,
         quantity: orderItems.quantity,
         lineTotalCents: orderItems.lineTotalCents,
+        // For a bundle: what one of it held when ordered.
+        components: orderItems.components,
         // null when the product has since been deleted
         trackInventory: products.trackInventory,
       })

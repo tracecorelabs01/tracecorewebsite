@@ -2,10 +2,11 @@
 
 import { refresh, updateTag } from "next/cache";
 import { redirect } from "next/navigation";
-import { and, asc, eq, inArray, max, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, max, ne, notInArray, sql } from "drizzle-orm";
 import sharp from "sharp";
+import { z } from "zod";
 import type { ActionState } from "@/components/admin/forms";
-import { categories, getDb, productCosts, productImages, products } from "@/db";
+import { categories, getDb, productBundleItems, productCosts, productImages, products } from "@/db";
 import type { Database } from "@/db/client";
 import { logActivity } from "@/lib/admin/audit";
 import { listCostFields } from "@/lib/admin/costs";
@@ -94,6 +95,8 @@ function parseProduct(fd: FormData) {
   const optionValues = lines(fd.get("optionValues"));
   const optionName = opt(fd.get("optionName"));
   if (optionName && optionValues.length < 2) fieldErrors.optionValues = "Add at least two values (one per line).";
+  const weightGrams = parseWeight(fd.get("weightGrams"));
+  if (Number.isNaN(weightGrams)) fieldErrors.weightGrams = WEIGHT_ERROR;
 
   const data = {
     name,
@@ -110,6 +113,7 @@ function parseProduct(fd: FormData) {
     stockQty: int(fd.get("stockQty")),
     lowStockThreshold: Math.max(0, int(fd.get("lowStockThreshold"), 5)),
     allowBackorder: fd.get("allowBackorder") === "on",
+    weightGrams,
     summary: multiline(fd.get("summary")),
     highlights: lines(fd.get("highlights")),
     specs,
@@ -149,7 +153,71 @@ function parseProduct(fd: FormData) {
   return { fieldErrors, data };
 }
 
+const WEIGHT_ERROR = "Enter the packed weight in grams as a whole number (up to 1,000,000), or leave it blank.";
+/** A packed weight in grams as typed → whole grams, null when blank, NaN when it isn't a weight. */
+function parseWeight(v: FormDataEntryValue | null) {
+  const s = str(v).replace(/[,\s]/g, "");
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isInteger(n) && n >= 0 && n <= 1_000_000 ? n : NaN;
+}
+
+const bundleItemsSchema = z.array(z.object({ productId: z.number().int().positive(), quantity: z.number().int().min(1).max(99), option: z.string().trim().max(80).nullish() })).max(20);
+type BundleItemInput = { productId: number; quantity: number; optionValue: string | null };
+
+/**
+ * The bundle's items from the product form ("bundleItems", JSON), checked: each is a real product that isn't a bundle
+ * itself. Any products can be paired. An item's option (which finish or length ships) can be left open. Null when
+ * the form didn't carry them.
+ */
+async function parseBundleItems(fd: FormData, productId: number | null, fieldErrors: Record<string, string>): Promise<BundleItemInput[] | null> {
+  if (!fd.has("bundleItems")) return null;
+  const fail = (message: string) => {
+    fieldErrors.bundleItems = message;
+    return [];
+  };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(str(fd.get("bundleItems")) || "[]");
+  } catch {
+    raw = null;
+  }
+  const parsed = bundleItemsSchema.safeParse(raw);
+  if (!parsed.success) return fail("Each item needs a product and a quantity from 1 to 99, and a bundle holds up to 20 products.");
+  const items = parsed.data;
+  if (!items.length) return [];
+  const ids = items.map((i) => i.productId);
+  if (new Set(ids).size < ids.length) return fail("A product can be in the bundle once. Raise its quantity instead.");
+  if (productId && ids.includes(productId)) return fail("A bundle can't hold itself.");
+
+  const db = getDb();
+  const [rows, nested, parents] = await Promise.all([
+    db.select({ id: products.id, name: products.name, optionName: products.optionName, optionValues: products.optionValues }).from(products).where(inArray(products.id, ids)),
+    db.selectDistinct({ name: products.name }).from(productBundleItems).innerJoin(products, eq(productBundleItems.bundleId, products.id)).where(inArray(productBundleItems.bundleId, ids)),
+    productId ? db.select({ name: products.name }).from(productBundleItems).innerJoin(products, eq(productBundleItems.bundleId, products.id)).where(eq(productBundleItems.productId, productId)) : [],
+  ]);
+  if (rows.length < ids.length) return fail("One of the items no longer exists. Remove it and save again.");
+  if (nested.length) return fail(`${nested[0].name} is a bundle. A bundle can't hold another bundle: add its items instead.`);
+  if (parents.length) return fail(`This product is an item of ${parents[0].name}, so it can't be a bundle itself.`);
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const checked: BundleItemInput[] = [];
+  for (const item of items) {
+    const p = byId.get(item.productId)!;
+    const values = p.optionName ? (p.optionValues ?? []) : [];
+    if (item.option && !values.includes(item.option)) return fail(`${p.name} no longer has "${item.option}". Choose again and save.`);
+    checked.push({ productId: item.productId, quantity: item.quantity, optionValue: item.option || null });
+  }
+  return checked;
+}
+
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+
+/** Replaces what the bundle holds, in the order given. */
+async function writeBundleItems(tx: Transaction, bundleId: number, items: BundleItemInput[]) {
+  await tx.delete(productBundleItems).where(eq(productBundleItems.bundleId, bundleId));
+  if (items.length) await tx.insert(productBundleItems).values(items.map((item, sortOrder) => ({ ...item, bundleId, sortOrder })));
+}
+
 type ProductCostInput = { fieldIds: number[]; values: { costFieldId: number; value: number }[] };
 
 /**
@@ -188,26 +256,34 @@ export async function saveProduct(productId: number | null, _prev: ActionState, 
   if (productId && !current) return { ok: false, message: "This product no longer exists." };
   if (clash) fieldErrors.slug = "Another product already uses this slug.";
   const costs = parseCosts(fields, fd, fieldErrors);
-  if (Object.keys(fieldErrors).length) return { ok: false, message: "Please fix the highlighted fields.", fieldErrors };
+  const bundle = await parseBundleItems(fd, productId, fieldErrors);
+  if (Object.keys(fieldErrors).length) return { ok: false, message: fieldErrors.bundleItems ?? "Please fix the highlighted fields.", fieldErrors };
 
-  const contentChanged = !current || PRODUCT_CONTENT.some((k) => !same(current[k], data[k]));
-  const values = contentChanged ? { ...data, contentUpdatedAt: new Date() } : data;
+  const before = bundle && productId ? await db.select({ productId: productBundleItems.productId, quantity: productBundleItems.quantity, optionValue: productBundleItems.optionValue }).from(productBundleItems).where(eq(productBundleItems.bundleId, productId)).orderBy(asc(productBundleItems.sortOrder), asc(productBundleItems.id)) : [];
+  // What a bundle holds is on its page, so changing it counts as a content change.
+  const bundleChanged = bundle !== null && !same(before, bundle);
+  const contentChanged = !current || bundleChanged || PRODUCT_CONTENT.some((k) => !same(current[k], data[k]));
+  // A bundle has no stock or weight of its own: both come from its items.
+  const own = bundle?.length ? { ...data, trackInventory: false, allowBackorder: false, stockQty: 0, weightGrams: null } : data;
+  const values = contentChanged ? { ...own, contentUpdatedAt: new Date() } : own;
   let id = productId;
   if (id && current) {
     await db.transaction(async (tx) => {
       await tx.update(products).set(values).where(eq(products.id, current.id));
       await recordSlugRedirect(tx, "product", current.slug, data.slug);
       await writeCosts(tx, current.id, costs);
+      if (bundleChanged) await writeBundleItems(tx, current.id, bundle);
     });
     const renamed = current.slug !== data.slug ? ` (URL /product/${current.slug} now redirects to /product/${data.slug})` : "";
-    await logActivity(user, "update", "product", id, `Updated product ${data.name}${renamed}`);
+    await logActivity(user, "update", "product", id, `Updated product ${data.name}${renamed}${bundleChanged ? ` (bundle now holds ${bundle.length} product${bundle.length === 1 ? "" : "s"})` : ""}`);
   } else {
     id = await db.transaction(async (tx) => {
       const [{ id: newId }] = await tx.insert(products).values(values).$returningId();
       await writeCosts(tx, newId, costs);
+      if (bundle?.length) await writeBundleItems(tx, newId, bundle);
       return newId;
     });
-    await logActivity(user, "create", "product", id, `Created product ${data.name}`);
+    await logActivity(user, "create", "product", id, `Created ${bundle?.length ? "bundle" : "product"} ${data.name}`);
   }
   updateTag(TAGS.catalog);
   if (!productId) redirect(`/admin/products/${id}?created=1`);
@@ -229,13 +305,28 @@ export async function duplicateProduct(productId: number) {
     .$returningId();
   const costs = await db.select().from(productCosts).where(eq(productCosts.productId, productId));
   if (costs.length) await db.insert(productCosts).values(costs.map((c) => ({ ...c, productId: id })));
+  // A copy of a bundle holds the same items.
+  const items = await db.select().from(productBundleItems).where(eq(productBundleItems.bundleId, productId));
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- strip the row's own id
+  if (items.length) await db.insert(productBundleItems).values(items.map(({ id: _itemId, ...item }) => ({ ...item, bundleId: id })));
   await logActivity(user, "create", "product", id, `Duplicated ${p.name}`);
   redirect(`/admin/products/${id}?created=1`);
+}
+
+/** The bundles (other than `exceptBundleIds`) that hold any of these products: such a product can't be deleted until it's taken out of them. */
+async function bundlesHolding(productIds: number[], exceptBundleIds: number[] = []) {
+  return getDb()
+    .select({ item: productBundleItems.productId, bundle: products.name })
+    .from(productBundleItems)
+    .innerJoin(products, eq(productBundleItems.bundleId, products.id))
+    .where(and(inArray(productBundleItems.productId, productIds), exceptBundleIds.length ? notInArray(productBundleItems.bundleId, exceptBundleIds) : undefined));
 }
 
 export async function deleteProduct(productId: number) {
   const user = await requireAdmin("admin");
   const db = getDb();
+  // Deleting an item would leave its bundle selling without it; the product page says why nothing was deleted.
+  if ((await bundlesHolding([productId])).length) redirect(`/admin/products/${productId}?inBundle=1`);
   const [p] = await db.select({ name: products.name }).from(products).where(eq(products.id, productId)).limit(1);
   const images = await db.select({ key: productImages.storageKey }).from(productImages).where(eq(productImages.productId, productId));
   // Order history keeps its snapshot (product_id is set to NULL on delete).
@@ -282,17 +373,20 @@ export async function bulkUpdateProducts(_prev: ActionState, fd: FormData): Prom
   } else if (action === "featured:on" || action === "featured:off") {
     await db.update(products).set({ featured: action === "featured:on" }).where(where);
     done = `${action === "featured:on" ? "Featured" : "Unfeatured"} ${n}`;
-  } else if (action === "stock-set") {
-    if (!value || !Number.isInteger(num) || num < -9999 || num > 1_000_000) return { ok: false, message: "Enter a whole number for stock." };
-    await db.update(products).set({ stockQty: num }).where(where);
-    done = `Set stock to ${num} on ${n}`;
-  } else if (action === "stock-adjust") {
-    if (!value || !Number.isInteger(num) || num === 0 || Math.abs(num) > 1_000_000) return { ok: false, message: "Enter a whole number to add or remove, e.g. 10 or -5." };
+  } else if (action === "stock-set" || action === "stock-adjust") {
+    const set = action === "stock-set";
+    if (set && (!value || !Number.isInteger(num) || num < -9999 || num > 1_000_000)) return { ok: false, message: "Enter a whole number for stock." };
+    if (!set && (!value || !Number.isInteger(num) || num === 0 || Math.abs(num) > 1_000_000)) return { ok: false, message: "Enter a whole number to add or remove, e.g. 10 or -5." };
+    // A bundle has no stock of its own to change: it follows its items.
+    const bundles = new Set((await db.selectDistinct({ id: productBundleItems.bundleId }).from(productBundleItems).where(inArray(productBundleItems.bundleId, rows.map((r) => r.id)))).map((b) => b.id));
+    const counted = rows.filter((r) => !bundles.has(r.id));
+    if (!counted.length) return { ok: false, message: "A bundle's stock comes from its items. Change the stock of the items instead." };
     await db
       .update(products)
-      .set({ stockQty: sql`GREATEST(-9999, LEAST(${products.stockQty} + ${num}, 1000000))` })
-      .where(where);
-    done = `Adjusted stock by ${num > 0 ? "+" : ""}${num} on ${n}`;
+      .set({ stockQty: set ? num : sql`GREATEST(-9999, LEAST(${products.stockQty} + ${num}, 1000000))` })
+      .where(inArray(products.id, counted.map((r) => r.id)));
+    const skipped = bundles.size ? ` (${bundles.size} bundle${bundles.size === 1 ? "" : "s"} skipped: a bundle's stock comes from its items)` : "";
+    done = `${set ? `Set stock to ${num}` : `Adjusted stock by ${num > 0 ? "+" : ""}${num}`} on ${counted.length} product${counted.length === 1 ? "" : "s"}${skipped}`;
   } else if (action === "price-percent") {
     if (!value || !Number.isFinite(num) || num === 0 || num < -90 || num > 500) return { ok: false, message: "Enter a percentage between -90 and 500, e.g. -10 for 10% off." };
     await db
@@ -301,7 +395,14 @@ export async function bulkUpdateProducts(_prev: ActionState, fd: FormData): Prom
       .where(where);
     done = `Changed price by ${num > 0 ? "+" : ""}${num}% on ${n}`;
   } else if (action === "delete") {
-    const images = await db.select({ key: productImages.storageKey }).from(productImages).where(inArray(productImages.productId, rows.map((r) => r.id)));
+    const selected = rows.map((r) => r.id);
+    // An item can go only together with every bundle that holds it.
+    const [held] = await bundlesHolding(selected, selected);
+    if (held) return { ok: false, message: `${rows.find((r) => r.id === held.item)?.name} is an item of the bundle ${held.bundle}. Take it out of the bundle first, or delete the bundle too.` };
+    const images = await db.select({ key: productImages.storageKey }).from(productImages).where(inArray(productImages.productId, selected));
+    // Bundles first, so none of their items is still held when it goes.
+    const bundleIds = (await db.selectDistinct({ id: productBundleItems.bundleId }).from(productBundleItems).where(inArray(productBundleItems.bundleId, selected))).map((b) => b.id);
+    if (bundleIds.length) await db.delete(products).where(inArray(products.id, bundleIds));
     // Order history keeps its snapshot (product_id is set to NULL on delete).
     await db.delete(products).where(where);
     await Promise.all(images.map((i) => (i.key ? deleteObject(i.key) : null)));
@@ -459,17 +560,23 @@ export async function deleteCategory(categoryId: number) {
 
 export async function setStock(productId: number, _prev: ActionState, fd: FormData): Promise<ActionState> {
   const user = await requireAdmin("staff");
-  const stockQty = int(fd.get("stockQty"), NaN);
+  const db = getDb();
+  const [p] = await db.select({ name: products.name, stockQty: products.stockQty, trackInventory: products.trackInventory, weightGrams: products.weightGrams }).from(products).where(eq(products.id, productId)).limit(1);
+  if (!p) return { ok: false, message: "Product not found." };
+  const [bundle] = await db.select({ id: productBundleItems.id }).from(productBundleItems).where(eq(productBundleItems.bundleId, productId)).limit(1);
+  if (bundle) return { ok: false, message: "A bundle's stock and weight come from its items." };
+  // The Inventory row always has the weight; it has the stock fields only for a product whose stock is counted.
+  const weightGrams = fd.has("weightGrams") ? parseWeight(fd.get("weightGrams")) : p.weightGrams;
+  if (Number.isNaN(weightGrams)) return { ok: false, message: "Enter the weight in whole grams.", fieldErrors: { weightGrams: WEIGHT_ERROR } };
+  const stockQty = fd.has("stockQty") ? int(fd.get("stockQty"), NaN) : p.stockQty;
   const lowStockThreshold = int(fd.get("lowStockThreshold"), NaN);
   if (!Number.isFinite(stockQty) || stockQty < -9999 || stockQty > 1_000_000) return { ok: false, message: "Enter a whole number." };
-  const db = getDb();
-  const [p] = await db.select({ name: products.name, stockQty: products.stockQty }).from(products).where(eq(products.id, productId)).limit(1);
-  if (!p) return { ok: false, message: "Product not found." };
   await db
     .update(products)
-    .set({ stockQty, ...(Number.isFinite(lowStockThreshold) && lowStockThreshold >= 0 ? { lowStockThreshold } : {}) })
+    .set({ stockQty, weightGrams, ...(Number.isFinite(lowStockThreshold) && lowStockThreshold >= 0 ? { lowStockThreshold } : {}) })
     .where(eq(products.id, productId));
-  await logActivity(user, "stock", "product", productId, `Stock for ${p.name}: ${p.stockQty} → ${stockQty}`);
+  const changes = [stockQty !== p.stockQty ? `stock ${p.stockQty} → ${stockQty}` : "", weightGrams !== p.weightGrams ? `weight ${p.weightGrams ?? "not set"} → ${weightGrams ?? "not set"} g` : ""].filter(Boolean);
+  if (changes.length) await logActivity(user, "stock", "product", productId, `${p.name}: ${changes.join(", ")}`);
   updateTag(TAGS.catalog);
   return { ok: true, message: "Updated" };
 }

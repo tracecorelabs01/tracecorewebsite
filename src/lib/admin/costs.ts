@@ -1,9 +1,12 @@
 import "server-only";
 import { asc, eq, inArray, ne } from "drizzle-orm";
 import { costFields, getDb, orderCosts, orderItems, productCosts, products } from "@/db";
+import { partsWeightGrams } from "@/lib/bundles";
+import { loadBundles } from "@/lib/catalog/bundles";
 import { getStoreSettings } from "@/lib/catalog/server";
-import { saleCosts, totalCost, type CostField, type CostLine, type CostValues } from "@/lib/costs";
+import { bundleCostLines, saleCosts, totalCost, type CostField, type CostLine, type CostValues } from "@/lib/costs";
 import { feesTotal, orderFees } from "@/lib/fees";
+import { shippingCents, type ShippingSettings } from "@/lib/shipping";
 
 export function listCostFields(): Promise<CostField[]> {
   return getDb().select({ id: costFields.id, name: costFields.name, kind: costFields.kind, defaultValue: costFields.defaultValue }).from(costFields).orderBy(asc(costFields.id));
@@ -21,10 +24,11 @@ export async function productCostValues(productIds?: number[]) {
   return map;
 }
 
-/** What checkout adds to the items: shipping in cents (the flat rate, free from the threshold up) and the checkout fees. */
+/** What checkout adds to the items: how shipping is charged (src/lib/shipping.ts) and the checkout fees. */
 export async function checkoutCharges() {
   const s = await getStoreSettings();
-  return { shipping: { flatCents: Math.round(s.flatShipping * 100), freeOverCents: Math.round(s.freeShippingThreshold * 100) }, fees: s.checkoutFees };
+  const shipping: ShippingSettings = { freeShippingThreshold: s.freeShippingThreshold, flatShipping: s.flatShipping, shippingTiers: s.shippingTiers };
+  return { shipping, fees: s.checkoutFees };
 }
 
 /** What the product form's Costs card needs: the cost fields, the product's own values and what checkout adds. */
@@ -38,33 +42,44 @@ export async function productCostSetup(productId?: number) {
  * each product (archived ones left out) ordered on its own.
  */
 export async function getCostOverview() {
-  const [fields, values, { shipping, fees }, rows] = await Promise.all([
+  const [fields, values, { shipping, fees }, rows, bundles] = await Promise.all([
     listCostFields(),
     productCostValues(),
     checkoutCharges(),
     getDb()
-      .select({ id: products.id, name: products.name, status: products.status, priceCents: products.priceCents })
+      .select({ id: products.id, name: products.name, status: products.status, priceCents: products.priceCents, weightGrams: products.weightGrams })
       .from(products)
       .where(ne(products.status, "archived"))
       .orderBy(asc(products.sortOrder), asc(products.name)),
+    loadBundles(),
   ]);
   const usage = new Map<number, number>();
   for (const own of values.values()) for (const id of Object.keys(own)) usage.set(Number(id), (usage.get(Number(id)) ?? 0) + 1);
   const profits = rows.map((p) => {
-    const beforeFees = p.priceCents + (p.priceCents >= shipping.freeOverCents ? 0 : shipping.flatCents);
+    // A bundle weighs and costs what its items do.
+    const parts = bundles.get(p.id);
+    const weightGrams = parts ? partsWeightGrams(parts) : (p.weightGrams ?? 0);
+    const beforeFees = p.priceCents + shippingCents(shipping, { subtotalCents: p.priceCents, weightGrams });
     const paidCents = beforeFees + feesTotal(orderFees(fees, beforeFees));
-    const costCents = totalCost(saleCosts(fields, { totalCents: paidCents, lines: [{ values: values.get(p.id), qty: 1, lineTotalCents: p.priceCents }] }));
-    return { ...p, paidCents, costCents, profitCents: paidCents - costCents, costsSet: Boolean(values.get(p.id)) };
+    const lines = parts ? bundleCostLines(parts, 1, p.priceCents).map((l) => ({ ...l, values: values.get(l.part.productId) })) : [{ values: values.get(p.id), qty: 1, lineTotalCents: p.priceCents }];
+    const costCents = totalCost(saleCosts(fields, { totalCents: paidCents, lines }));
+    const costsSet = parts ? parts.every((i) => values.has(i.productId)) : values.has(p.id);
+    return { id: p.id, name: p.name, status: p.status, priceCents: p.priceCents, paidCents, costCents, profitCents: paidCents - costCents, costsSet };
   });
   return { fields, usage, profits };
 }
 
-/** What a new order costs, for checkout to record with it. Null while no cost fields are set up. */
-export async function costsForSale(sale: { totalCents: number; lines: { productId: number | null; qty: number; lineTotalCents: number }[] }) {
+type SaleLine = { productId: number | null; qty: number; lineTotalCents: number; components?: { productId: number; quantity: number; priceCents: number }[] };
+
+/** What a new order costs, for checkout to record with it. Null while no cost fields are set up. A bundle costs what its items cost. */
+export async function costsForSale(sale: { totalCents: number; lines: SaleLine[] }) {
   const fields = await listCostFields();
   if (!fields.length) return null;
-  const values = await productCostValues(sale.lines.flatMap((l) => (l.productId ? [l.productId] : [])));
-  return saleCosts(fields, { totalCents: sale.totalCents, lines: sale.lines.map((l) => ({ ...l, values: l.productId ? values.get(l.productId) : undefined })) });
+  const lines = sale.lines.flatMap((l) =>
+    l.components?.length ? bundleCostLines(l.components, l.qty, l.lineTotalCents).map((c) => ({ productId: c.part.productId as number | null, qty: c.qty, lineTotalCents: c.lineTotalCents })) : [{ productId: l.productId, qty: l.qty, lineTotalCents: l.lineTotalCents }],
+  );
+  const values = await productCostValues(lines.flatMap((l) => (l.productId ? [l.productId] : [])));
+  return saleCosts(fields, { totalCents: sale.totalCents, lines: lines.map((l) => ({ ...l, values: l.productId ? values.get(l.productId) : undefined })) });
 }
 
 /**

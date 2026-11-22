@@ -11,6 +11,7 @@ import { EMBARGOED, shipCountryCodes } from "@/lib/countries";
 import type { MarkdownVideo } from "@/lib/markdown";
 import { metaDescription } from "@/lib/seo";
 import type { StoreSettings } from "@/lib/settings-defaults";
+import { shippingCents } from "@/lib/shipping";
 import { site } from "@/lib/site";
 import { fillTokens, type TokenContext } from "@/lib/tokens";
 import { WARRANTY_MONTHS } from "@/lib/warranty";
@@ -171,7 +172,8 @@ export function productLd({ product, detail, tokens, rating, shipTo = shipCountr
         seller: ref(ORGANIZATION_ID),
         shippingDetails: {
           "@type": "OfferShippingDetails",
-          shippingRate: { "@type": "MonetaryAmount", value: product.price >= settings.freeShippingThreshold ? 0 : settings.flatShipping, currency: site.currency },
+          // What this product pays ordered on its own: by its weight when shipping goes by weight.
+          shippingRate: { "@type": "MonetaryAmount", value: shippingCents({ ...settings, shippingTiers: settings.shippingTiers ?? [] }, { subtotalCents: Math.round(product.price * 100), weightGrams: product.weightGrams ?? 0 }) / 100, currency: site.currency },
           shippingDestination: shipTo.map((code) => ({ "@type": "DefinedRegion", addressCountry: code })),
           // As the shipping policy states: dispatched within 1 business day, delivered in 3 to 7 business days.
           deliveryTime: {

@@ -4,8 +4,12 @@ import { revalidateTag } from "next/cache";
 import { and, count, eq, gt, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { categories, customers, discountCodes, getDb, isDbConfigured, messages, orderCosts, orderEvents, orderItems, orders, products, subscribers } from "@/db";
+import type { OrderedComponent } from "@/db/schema";
 import { costsForSale } from "@/lib/admin/costs";
 import { addressSchema, rememberAddress } from "@/lib/address";
+import { bundleStock, partsWeightGrams } from "@/lib/bundles";
+import { loadBundles } from "@/lib/catalog/bundles";
+import { shippingCents } from "@/lib/shipping";
 import { shipCountryNames } from "@/lib/countries";
 import { currentPartner, getProgram, partnerByCode, partnerPriceMap, partnerTerms, rememberPartner, type Partner } from "@/lib/affiliates";
 import { getCurrentCustomer } from "@/lib/auth/customer";
@@ -37,8 +41,16 @@ interface PricedLine {
   qty: number;
   unitCents: number;
   lineTotalCents: number;
-  /** Decrement with a guard (tracked, no backorder) / without guard (backorder) / not at all. */
-  stock: "guarded" | "backorder" | "untracked";
+  /** A bundle's items as ordered (quantities per bundle), each with its own price for sharing out the bundle's costs. */
+  components?: (OrderedComponent & { priceCents: number })[];
+}
+
+/** Units this order takes out of one product's stock: its own lines plus every bundle holding it. Guarded: never below zero. */
+interface StockMove {
+  productId: number;
+  name: string;
+  qty: number;
+  guarded: boolean;
 }
 
 interface CartIssue {
@@ -53,7 +65,9 @@ interface Discount {
   cents: number;
 }
 
-type Priced = { ok: true; lines: PricedLine[]; subtotalCents: number; shippingCents: number; discount: Discount | null; fees: FeeLine[]; totalCents: number } | { ok: false; error: string; cartIssues?: CartIssue[] };
+type Priced =
+  | { ok: true; lines: PricedLine[]; stock: StockMove[]; weightGrams: number; subtotalCents: number; shippingCents: number; discount: Discount | null; fees: FeeLine[]; totalCents: number }
+  | { ok: false; error: string; cartIssues?: CartIssue[] };
 
 const now = () => new Date();
 
@@ -76,23 +90,30 @@ async function priceCart(lines: CartInput, code?: string, partner?: Partner | nu
     // Demo mode: price from the static catalogue so the flow still works.
     const { products: catalog } = await getCatalog();
     const priced: PricedLine[] = [];
+    let weightGrams = 0;
     for (const l of lines) {
       const p = catalog.find((c) => c.slug === l.slug);
       if (!p) return { ok: false, error: "Some items are no longer available.", cartIssues: [{ slug: l.slug, message: "No longer available" }] };
       const unitCents = Math.round(p.price * 100);
-      priced.push({ productId: null, slug: p.slug, name: p.name, option: l.option, qty: l.qty, unitCents, lineTotalCents: unitCents * l.qty, stock: "untracked" });
+      priced.push({ productId: null, slug: p.slug, name: p.name, option: l.option, qty: l.qty, unitCents, lineTotalCents: unitCents * l.qty });
+      weightGrams += (p.weightGrams ?? 0) * l.qty;
     }
     const subtotalCents = priced.reduce((n, l) => n + l.lineTotalCents, 0);
-    const shippingCents = subtotalCents >= settings.freeShippingThreshold * 100 ? 0 : Math.round(settings.flatShipping * 100);
+    const shipping = shippingCents(settings, { subtotalCents, weightGrams });
     if (code) return { ok: false, error: "Discount codes need a connected database." };
-    const fees = orderFees(settings.checkoutFees, subtotalCents + shippingCents);
-    return { ok: true, lines: priced, subtotalCents, shippingCents, discount: null, fees, totalCents: subtotalCents + shippingCents + feesTotal(fees) };
+    const fees = orderFees(settings.checkoutFees, subtotalCents + shipping);
+    return { ok: true, lines: priced, stock: [], weightGrams, subtotalCents, shippingCents: shipping, discount: null, fees, totalCents: subtotalCents + shipping + feesTotal(fees) };
   }
 
   const db = getDb();
   const slugs = [...new Set(lines.map((l) => l.slug))];
   const rows = await db.select().from(products).where(and(inArray(products.slug, slugs), eq(products.status, "active")));
   const bySlug = new Map(rows.map((r) => [r.slug, r]));
+  // What each bundle in the cart holds: its stock and weight are its items'.
+  const bundles = await loadBundles(
+    db,
+    rows.map((r) => r.id),
+  );
   const terms = partner ? await partnerTerms(partner.id, db) : null;
   const unitPrice = (p: (typeof rows)[number]) => {
     const t = terms?.get(p.id);
@@ -105,6 +126,9 @@ async function priceCart(lines: CartInput, code?: string, partner?: Partner | nu
 
   const issues: CartIssue[] = [];
   const priced: PricedLine[] = [];
+  // Units to take from each counted product, across the whole cart, and the cart lines that take them.
+  const takes = new Map<number, StockMove & { stockQty: number; slugs: Set<string> }>();
+  let weightGrams = 0;
   for (const l of lines) {
     const p = bySlug.get(l.slug);
     if (!p) {
@@ -116,15 +140,26 @@ async function priceCart(lines: CartInput, code?: string, partner?: Partner | nu
       issues.push({ slug: l.slug, message: `Choose a ${p.optionName.toLowerCase()}` });
       continue;
     }
-    if ((wanted.get(l.slug) ?? 0) > MAX_QTY) {
+    const want = wanted.get(l.slug) ?? 0;
+    if (want > MAX_QTY) {
       issues.push({ slug: l.slug, message: `Limit ${MAX_QTY} per order`, maxQty: MAX_QTY });
       continue;
     }
-    const guarded = p.trackInventory && !p.allowBackorder;
-    if (guarded && (wanted.get(l.slug) ?? 0) > p.stockQty) {
-      issues.push({ slug: l.slug, message: p.stockQty > 0 ? `Only ${p.stockQty} left` : "Sold out", maxQty: Math.max(0, p.stockQty) });
+    const parts = bundles.get(p.id);
+    // How many can be bought right now (undefined: no limit). A bundle goes by its scarcest item.
+    const left = parts ? bundleStock(parts).maxQty : p.trackInventory && !p.allowBackorder ? Math.max(0, p.stockQty) : undefined;
+    if (left !== undefined && want > left) {
+      issues.push({ slug: l.slug, message: left > 0 ? `Only ${left} left` : "Sold out", maxQty: left });
       continue;
     }
+    for (const item of parts ?? [{ ...p, productId: p.id, quantity: 1 }]) {
+      if (!item.trackInventory) continue;
+      const take = takes.get(item.productId) ?? { productId: item.productId, name: item.name, qty: 0, guarded: !item.allowBackorder, stockQty: item.stockQty, slugs: new Set<string>() };
+      take.qty += item.quantity * l.qty;
+      take.slugs.add(l.slug);
+      takes.set(item.productId, take);
+    }
+    weightGrams += (parts ? partsWeightGrams(parts) : (p.weightGrams ?? 0)) * l.qty;
     priced.push({
       productId: p.id,
       slug: p.slug,
@@ -133,10 +168,17 @@ async function priceCart(lines: CartInput, code?: string, partner?: Partner | nu
       qty: l.qty,
       unitCents: unitPrice(p),
       lineTotalCents: unitPrice(p) * l.qty,
-      stock: guarded ? "guarded" : p.trackInventory ? "backorder" : "untracked",
+      components: parts?.map((i) => ({ productId: i.productId, name: i.name, option: i.option ?? undefined, quantity: i.quantity, priceCents: i.priceCents })),
     });
   }
+  // Each line fits on its own, but a bundle and its items bought alongside it can still want more than there is.
+  for (const take of takes.values()) {
+    if (!take.guarded || take.qty <= take.stockQty) continue;
+    for (const slug of take.slugs) if (!issues.some((i) => i.slug === slug)) issues.push({ slug, message: `Not enough ${take.name} in stock for everything in your cart` });
+  }
   if (issues.length) return { ok: false, error: "Some items in your cart need attention.", cartIssues: issues };
+  // In id order, so two orders placed at once always lock the same products in the same order.
+  const stock: StockMove[] = [...takes.values()].map(({ productId, name, qty, guarded }) => ({ productId, name, qty, guarded })).sort((a, b) => a.productId - b.productId);
 
   const subtotalCents = priced.reduce((n, l) => n + l.lineTotalCents, 0);
   let discount: Discount | null = null;
@@ -164,11 +206,11 @@ async function priceCart(lines: CartInput, code?: string, partner?: Partner | nu
       discount = { id: null, code: setupDiscountCode(settings.setupDiscountPercent), cents: Math.round((subtotalCents * settings.setupDiscountPercent) / 100) };
     }
   }
-  const shippingCents = subtotalCents >= settings.freeShippingThreshold * 100 ? 0 : Math.round(settings.flatShipping * 100);
+  const shipping = shippingCents(settings, { subtotalCents, weightGrams });
   // Checkout fees (Settings) on the items after discounts plus shipping.
-  const beforeFees = Math.max(0, subtotalCents - (discount?.cents ?? 0)) + shippingCents;
+  const beforeFees = Math.max(0, subtotalCents - (discount?.cents ?? 0)) + shipping;
   const fees = orderFees(settings.checkoutFees, beforeFees);
-  return { ok: true, lines: priced, subtotalCents, shippingCents, discount, fees, totalCents: beforeFees + feesTotal(fees) };
+  return { ok: true, lines: priced, stock, weightGrams, subtotalCents, shippingCents: shipping, discount, fees, totalCents: beforeFees + feesTotal(fees) };
 }
 
 /* ───────────── discount preview ───────────── */
@@ -195,13 +237,22 @@ export async function previewDiscount(code: string, lines: CartInput): Promise<C
   return { ok: true, code: priced.discount!.code, discountCents: priced.discount!.cents };
 }
 
-/** The automatic setup discount this cart earns, or null. Checkout shows it whenever no code is applied. */
-export async function previewSetupDiscount(lines: CartInput): Promise<{ code: string; cents: number } | null> {
+/**
+ * What this cart costs with no code: its shipping (by weight when tiers are set, so only the server can say) and the
+ * automatic setup discount it earns, if any. Null when the cart can't be priced (an item sold out or was removed).
+ */
+export async function quoteCart(lines: CartInput): Promise<{ shippingCents: number; discount: { code: string; cents: number } | null } | null> {
   const parsed = z.array(lineSchema).min(1).max(50).safeParse(lines);
   if (!parsed.success) return null;
   const me = await getCurrentCustomer();
   const priced = await priceCart(parsed.data, undefined, await currentPartner({ buyerEmail: me?.email }));
-  return priced.ok && priced.discount ? { code: priced.discount.code, cents: priced.discount.cents } : null;
+  if (!priced.ok) return null;
+  return { shippingCents: priced.shippingCents, discount: priced.discount ? { code: priced.discount.code, cents: priced.discount.cents } : null };
+}
+
+/** The automatic setup discount this cart earns, or null. The cart drawer shows it. */
+export async function previewSetupDiscount(lines: CartInput): Promise<{ code: string; cents: number } | null> {
+  return (await quoteCart(lines))?.discount ?? null;
 }
 
 /* ───────────── place order ───────────── */
@@ -309,16 +360,13 @@ export async function placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResu
   let rememberFor = 0;
   try {
     await db.transaction(async (tx) => {
-      for (const l of priced.lines) {
-        if (l.stock === "guarded") {
-          const [res] = await tx
-            .update(products)
-            .set({ stockQty: sql`${products.stockQty} - ${l.qty}` })
-            .where(and(eq(products.id, l.productId!), gte(products.stockQty, l.qty)));
-          if (res.affectedRows === 0) throw new CheckoutError(`${l.name} just sold out. Please update your cart.`);
-        } else if (l.stock === "backorder") {
-          await tx.update(products).set({ stockQty: sql`${products.stockQty} - ${l.qty}` }).where(eq(products.id, l.productId!));
-        }
+      // A bundle takes its items out of stock: it has none of its own.
+      for (const move of priced.stock) {
+        const [res] = await tx
+          .update(products)
+          .set({ stockQty: sql`${products.stockQty} - ${move.qty}` })
+          .where(move.guarded ? and(eq(products.id, move.productId), gte(products.stockQty, move.qty)) : eq(products.id, move.productId));
+        if (move.guarded && res.affectedRows === 0) throw new CheckoutError(`${move.name} just sold out. Please update your cart.`);
       }
 
       if (priced.discount?.id) {
@@ -391,6 +439,7 @@ export async function placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResu
             country: data.country,
             subtotalCents: summary.subtotalCents,
             shippingCents: summary.shippingCents,
+            weightGrams: priced.weightGrams,
             discountCents: summary.discountCents,
             fees: summary.fees.length ? summary.fees : null,
             totalCents: summary.totalCents,
@@ -415,6 +464,7 @@ export async function placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResu
           unitPriceCents: l.unitCents,
           quantity: l.qty,
           lineTotalCents: l.lineTotalCents,
+          components: l.components?.map((c) => ({ productId: c.productId, name: c.name, option: c.option, quantity: c.quantity })) ?? null,
         })),
       );
       await tx.insert(orderEvents).values({ orderId, type: "created", message: `Order placed at checkout · ${data.paymentMethod}` });
