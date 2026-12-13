@@ -27,7 +27,7 @@ export function RulesTable({ level, rows, action }: { level: "program" | "group"
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 pb-5">
         <p className="text-xs text-dim">
           {level === "program"
-            ? "Only products in the program can be promoted. A commission or lowest price set here holds for every partner, whatever their group's rates, unless their group or own page has a row for the product. Blank uses the general rates."
+            ? "Every product is in the program and earns the general commission by default. Set a product to \"Not in program\" to exclude it, or add its own commission or lowest price. These hold for every partner unless their group or own page overrides."
             : "Fill in only what should differ for one product. Blank shows what applies now, in brackets: a row for the product at a level above, or else the general commission and discount limit."}
         </p>
         <SubmitButton pendingText="Saving…">Save products</SubmitButton>
@@ -59,11 +59,11 @@ function Rows({ level, rows }: { level: "program" | "group" | "partner"; rows: R
                 <div className="text-xs text-dim">Regular {usd(p.priceCents)}</div>
               </td>
               <td className="px-3 py-3">
-                <select name={`v_${p.id}`} defaultValue={r?.visible == null ? "" : r.visible ? "1" : "0"} className={cn(cell, "w-40")}>
+                <select name={`v_${p.id}`} defaultValue={level === "program" ? (r?.visible === false ? "0" : "") : r?.visible == null ? "" : r.visible ? "1" : "0"} className={cn(cell, "w-40")}>
                   {level === "program" ? (
                     <>
-                      <option value="">Not in program</option>
-                      <option value="1">In program</option>
+                      <option value="">In program</option>
+                      <option value="0">Not in program</option>
                     </>
                   ) : (
                     <>

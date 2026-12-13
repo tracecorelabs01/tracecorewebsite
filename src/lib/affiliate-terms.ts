@@ -55,6 +55,8 @@ export function generalTerms(levels: (LevelTerms | null | undefined)[], program:
  * A product's terms for a partner. `layers` run from the most specific level (the partner) to the program. A row
  * for the product itself, at any level, beats every level's general terms, so a product's own commission or
  * lowest price holds whatever a group's or partner's general rates are; the most specific level wins among each.
+ * Every product is in the program (commissionable at the general rate) unless a rule explicitly sets `visible`
+ * to false, so partners earn on everything by default and the admin opts specific products out.
  */
 export function resolveTerms(product: { id: number; slug: string; name: string; priceCents: number }, layers: Layer[], program: ProgramTerms, discount: number | null): Terms {
   let visible: boolean | null = null;
@@ -72,7 +74,7 @@ export function resolveTerms(product: { id: number; slug: string; name: string; 
     slug: product.slug,
     name: product.name,
     regularCents: product.priceCents,
-    visible: visible ?? false,
+    visible: visible ?? true,
     commission: commission ?? general.commission,
     floorCents,
     priceCents: customerPrice(product.priceCents, floorCents, discount),

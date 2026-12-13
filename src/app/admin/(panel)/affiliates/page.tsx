@@ -518,7 +518,7 @@ async function Program() {
           </div>
         </ActionForm>
       </Card>
-      <Card title="Products in the program" description="Which products partners can promote, and any product that needs its own commission or lowest price." padded={false}>
+      <Card title="Products in the program" description="Every product earns the general commission by default. Exclude a product, or give one its own commission or lowest price." padded={false}>
         <RulesTable level="program" rows={rows} action={saveRules.bind(null, { level: "program" })} />
       </Card>
     </div>
