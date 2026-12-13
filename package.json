@@ -15,6 +15,7 @@
     "db:add-hardware": "tsx --env-file-if-exists=.env.local scripts/db/add-setup-hardware.ts",
     "admin:create": "tsx --env-file-if-exists=.env.local scripts/admin/create.ts",
     "db:sql": "tsx scripts/db/export-sql.ts",
+    "db:backfill-affiliates": "tsx --env-file-if-exists=.env.local scripts/db/backfill-affiliate-commissions.ts",
     "self-check": "tsx scripts/self-check.ts"
   },
   "dependencies": {
