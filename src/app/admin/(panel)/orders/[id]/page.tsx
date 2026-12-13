@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ExternalLink, Mail, Phone } from "lucide-react";
+import { DiscordIcon } from "@/components/ui/icons";
 import { saveOrderNote, updateOrderStatus, updatePayment, updateShipping } from "@/actions/admin/orders";
 import { CopyButton, InternalNoteForm, PaymentForm, ShippingForm, StatusForm } from "@/components/admin/orders/OrderForms";
 import { OrderTimeline } from "@/components/admin/orders/OrderTimeline";
@@ -141,6 +142,15 @@ export default async function OrderPage({ params }: PageProps<"/admin/orders/[id
                 ) : (
                   <p className="flex items-center gap-2 text-dim">
                     <Phone className="size-3.5 shrink-0" /> No phone number
+                  </p>
+                )}
+                {order.discordUsername ? (
+                  <p className="flex items-center gap-2 text-muted">
+                    <DiscordIcon className="size-3.5 shrink-0 text-[#5865F2]" /> @{order.discordUsername}
+                  </p>
+                ) : (
+                  <p className="flex items-center gap-2 text-dim">
+                    <DiscordIcon className="size-3.5 shrink-0" /> No Discord
                   </p>
                 )}
               </div>

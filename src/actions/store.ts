@@ -267,6 +267,9 @@ const orderSchema = addressSchema.extend({
     .refine((v) => (v.match(/\d/g)?.length ?? 0) >= 6, "Enter a phone number the courier can reach you on"),
   paymentMethod: z.enum(["card", "paypal", "crypto"]),
   discountCode: z.string().trim().max(40).optional(),
+  // A partner's code applied at checkout (kept apart from discountCode, which is a discount code). The server re-resolves
+  // the partner from it so a referral is credited even if the referral cookie didn't stick.
+  partnerCode: z.string().trim().max(40).optional(),
   note: z.string().trim().max(1000).optional(),
   company: z.string().max(0).optional(), // honeypot — must stay empty
   // "Create an account and continue" at checkout. Guests (false) never get an account; they track orders with an email code.
@@ -325,8 +328,9 @@ export async function placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResu
   if (data.paymentMethod !== "card" && !settings.manualPayments[data.paymentMethod]) {
     return { ok: false, error: "That payment method isn't available any more. Please choose another." };
   }
-  // The partner who referred the buyer (never the buyer themselves): their prices, and the order is theirs.
-  const partner = await currentPartner({ buyerEmail: data.email });
+  // The partner who referred the buyer (never the buyer themselves): their prices, and the order is theirs. The code
+  // typed at checkout wins over the referral cookie, so a partner code always credits the right partner.
+  const partner = await currentPartner({ code: data.partnerCode, buyerEmail: data.email });
   const priced = await priceCart(data.lines, data.discountCode || undefined, partner);
   if (!priced.ok) return { ok: false, error: priced.error, cartIssues: priced.cartIssues };
 
@@ -385,6 +389,8 @@ export async function placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResu
           phone: customers.phone,
           country: customers.country,
           accountCreatedAt: customers.accountCreatedAt,
+          discordId: customers.discordId,
+          discordUsername: customers.discordUsername,
         })
         .from(customers)
         .where(eq(customers.email, email))
@@ -448,6 +454,8 @@ export async function placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResu
             ip,
             affiliateId: partner?.id ?? null,
             affiliateSource: partner?.source ?? null,
+            discordId: existing?.discordId ?? null,
+            discordUsername: existing?.discordUsername ?? null,
           })
           .$returningId();
       }

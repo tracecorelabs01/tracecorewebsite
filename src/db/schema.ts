@@ -352,6 +352,9 @@ export const orders = mysqlTable(
     /** The affiliate partner who referred the order, and how: their link (cookie) or their code at checkout. */
     affiliateId: int("affiliate_id").references(() => affiliates.id, { onDelete: "set null" }),
     affiliateSource: mysqlEnum("affiliate_source", ["link", "code"]),
+    /** The customer's Discord account, if they connected it at checkout (or it's linked to their account). For the team to reach them. */
+    discordId: varchar("discord_id", { length: 32 }),
+    discordUsername: varchar("discord_username", { length: 64 }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

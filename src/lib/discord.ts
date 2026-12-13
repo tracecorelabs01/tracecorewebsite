@@ -42,6 +42,7 @@ export async function announcePaidOrder(orderId: number) {
               { name: "Total", value: money(o.totalCents, o.currency), inline: true },
               { name: "Customer", value: `${o.firstName} ${o.lastName}`.trim() || o.email, inline: true },
               { name: "Ship to", value: o.country, inline: true },
+              { name: "Discord", value: o.discordUsername ? `@${o.discordUsername}` : "Not connected", inline: true },
             ],
             footer: { text: "TraceCore Lab" },
             timestamp: (o.paidAt ?? new Date()).toISOString(),

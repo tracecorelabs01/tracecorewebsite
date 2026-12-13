@@ -18,9 +18,10 @@ export async function GET(req: Request, { params }: RouteContext<"/api/auth/[pro
   } catch {}
   jar.delete({ name: OAUTH_COOKIE, path: "/api/auth" });
 
-  // Linking, and the partner program's Discord-only sign-in, report back to the page they started from.
+  // Linking, and the partner program's Discord-only sign-in, report back to the page they started from. The popup
+  // closer always reports back to itself so the popup closes and signals the opener whatever the outcome.
   const back = afterSignIn(saved.next);
-  const failed = saved.link || back.startsWith("/partners") ? `${back}?error=` : "/account/login?error=";
+  const failed = saved.link || back.startsWith("/partners") || back === "/discord-linked" ? `${back}?error=` : "/account/login?error=";
   if (!isProvider(provider) || saved.provider !== provider || !saved.state || query.get("state") !== saved.state) return goTo(`${failed}oauth`);
   const code = query.get("code");
   if (!code) return goTo(`${failed}cancelled`); // they pressed Cancel on the provider's page

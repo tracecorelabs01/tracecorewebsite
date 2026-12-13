@@ -14,7 +14,11 @@ export type CheckoutDetails = NonNullable<Awaited<ReturnType<typeof getCheckoutD
 export async function getCheckoutDetails(customerId: number) {
   const db = getDb();
   const [[c], saved, [last]] = await Promise.all([
-    db.select({ email: customers.email, firstName: customers.firstName, lastName: customers.lastName, phone: customers.phone }).from(customers).where(eq(customers.id, customerId)).limit(1),
+    db
+      .select({ email: customers.email, firstName: customers.firstName, lastName: customers.lastName, phone: customers.phone, discordId: customers.discordId, discordUsername: customers.discordUsername })
+      .from(customers)
+      .where(eq(customers.id, customerId))
+      .limit(1),
     listAddresses(customerId),
     db
       .select({
@@ -40,6 +44,8 @@ export async function getCheckoutDetails(customerId: number) {
     firstName: c.firstName || last?.firstName || "",
     lastName: c.lastName || last?.lastName || "",
     phone: c.phone || last?.phone || "",
+    /** The customer's linked Discord, if any ("username"), for the checkout's optional Connect Discord step. */
+    discord: c.discordId ? (c.discordUsername ?? "your Discord account") : null,
     addresses: places.map((a) => ({
       id: a.id,
       isDefault: a.isDefault,

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useTransition, type FormEvent, type InputHTMLAttributes, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { AlertTriangle, Bitcoin, Check, ChevronDown, CreditCard, Info, Loader2, Lock, PackageSearch, ShoppingBag, Tag, UserPlus, UserRound, Wallet, X } from "lucide-react";
@@ -14,6 +15,7 @@ import { shipCountryNames } from "@/lib/countries";
 import { ProductVisual } from "@/components/product/ProductVisual";
 import { PaymentLogos, TrustBadges } from "@/components/ui/Badges";
 import { ButtonLink } from "@/components/ui/Button";
+import { DiscordIcon } from "@/components/ui/icons";
 import { EASE_EXPO } from "@/components/ui/motion";
 import { selectSubtotal, useCart } from "@/lib/cart-store";
 import { feesTotal, orderFees } from "@/lib/fees";
@@ -32,6 +34,14 @@ const accountChoices = [
   { id: "create", label: "Create an account and continue", sub: "Every order and its tracking in one place, loyalty points, and faster checkout next time.", Icon: UserPlus },
   { id: "guest", label: "Continue as guest", sub: "No account. Track your order with a code we email you.", Icon: PackageSearch },
 ] as const;
+
+// Why the Connect Discord popup may have failed, matching the errors /api/auth/discord/callback sends back.
+const DISCORD_ERRORS: Record<string, string> = {
+  taken: "That Discord account is already linked to another TraceCore Lab account.",
+  unverified: "That Discord account's email isn't verified yet. Verify it in Discord, then try again.",
+  oauth: "Connecting Discord didn't work. Please try again.",
+  cancelled: "Connecting Discord was cancelled.",
+};
 
 type PlacedOrder = Extract<PlaceOrderResult, { ok: true }>["order"];
 type CartIssue = { slug: string; message: string; maxQty?: number };
@@ -61,6 +71,7 @@ function loadRazorpay() {
 }
 
 export function CheckoutClient({ demo, cardOnline, details, providers }: { demo: boolean; cardOnline: boolean; details: CheckoutDetails | null; providers: Provider[] }) {
+  const router = useRouter();
   const [accountChoice, setAccountChoice] = useState<(typeof accountChoices)[number]["id"]>("create");
   const hydrated = useUi((s) => s.hydrated);
   const lines = useCart((s) => s.lines);
@@ -80,8 +91,12 @@ export function CheckoutClient({ demo, cardOnline, details, providers }: { demo:
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [issues, setIssues] = useState<CartIssue[]>([]);
   const [code, setCode] = useState("");
+  // A partner's code, remembered so the order can credit them even if the referral cookie didn't stick.
+  const [partnerCode, setPartnerCode] = useState("");
   const [discount, setDiscount] = useState<{ code: string; cents: number } | null>(null);
   const [discountMsg, setDiscountMsg] = useState<string | null>(null);
+  // Why the Connect Discord popup failed, if it did ("taken", "unverified", "oauth", "cancelled").
+  const [discordError, setDiscordError] = useState<string | null>(null);
   const [checkingCode, startCodeCheck] = useTransition();
   const [pay, setPay] = useState<{ state: PayState; error?: string }>({ state: "opening" });
   const resetOnHide = useRef(false);
@@ -99,6 +114,18 @@ export function CheckoutClient({ demo, cardOnline, details, providers }: { demo:
       }
     };
   }, []);
+
+  // The Connect Discord popup posts here when its OAuth round-trip finishes. Refresh the server data (the signed-in
+  // customer and their linked Discord) without a full reload, so the form the customer filled in stays put.
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin || e.data?.type !== "tcl:discord-linked") return;
+      setDiscordError(e.data.error ?? null);
+      router.refresh();
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [router]);
 
   const cartInput = lines.map((l) => ({ slug: l.slug, option: l.option, qty: l.qty }));
   const cartKey = JSON.stringify(cartInput);
@@ -137,11 +164,12 @@ export function CheckoutClient({ demo, cardOnline, details, providers }: { demo:
     startCodeCheck(async () => {
       const res = await previewDiscount(value, cartInput);
       if (res.ok && "partner" in res) {
-        // A partner's code: their prices from now on, not a discount.
+        // A partner's code: their prices from now on, not a discount. Remember it so the order credits them.
         setPartner(res.partner);
         reprice(res.partner.prices);
         setDiscount(null);
         setDiscountMsg(null);
+        setPartnerCode(value);
         setCode("");
       } else if (res.ok) {
         setDiscount({ code: res.code, cents: res.discountCents });
@@ -151,6 +179,13 @@ export function CheckoutClient({ demo, cardOnline, details, providers }: { demo:
         setDiscountMsg(res.error);
       }
     });
+  }
+
+  function connectDiscord() {
+    const url = `/api/auth/discord/start?${new URLSearchParams({ next: "/discord-linked", ...(details ? { link: "1" } : {}) })}`;
+    const popup = window.open(url, "discordConnect", "width=600,height=720");
+    // A blocked popup falls back to the same flow in this tab (the form will be lost, but connecting still works).
+    if (!popup) router.push(url);
   }
 
   async function payNow(order: PlacedOrder) {
@@ -203,6 +238,7 @@ export function CheckoutClient({ demo, cardOnline, details, providers }: { demo:
         country: get("country"),
         paymentMethod: method,
         discountCode: discount?.code,
+        partnerCode: partnerCode || undefined,
         note: get("note") || undefined,
         company: get("company"),
         createAccount: !details && accountChoice === "create",
@@ -297,6 +333,34 @@ export function CheckoutClient({ demo, cardOnline, details, providers }: { demo:
             )}
             <Field label="Email" name="email" type="email" autoComplete="email" required className="sm:col-span-2" defaultValue={details?.email} error={fieldErrors.email} />
             <Field label="Phone (for the courier)" name="phone" type="tel" autoComplete="tel" required maxLength={40} className="sm:col-span-2" defaultValue={details?.phone} error={fieldErrors.phone} />
+            {providers.includes("discord") && (
+              <div className="sm:col-span-2">
+                <span className="type-kicker text-dim">Discord (optional)</span>
+                {details?.discord ? (
+                  <p className="mt-2 flex items-center gap-2 rounded-xl border border-ok/30 bg-ok/10 px-4 py-3 text-sm text-fg">
+                    <DiscordIcon className="size-4 shrink-0 text-[#5865F2]" />
+                    Connected as <span className="font-medium">{details.discord}</span>. We&apos;ll message you here about your order.
+                  </p>
+                ) : (
+                  <div className="mt-2 space-y-3">
+                    <div className="flex flex-col gap-3 rounded-xl border border-line-strong bg-ink-900 p-4 sm:flex-row sm:items-center sm:justify-between">
+                      <p className="text-sm text-muted">
+                        Connect Discord so we can reach you about this order. No Discord? Just continue, we&apos;ll still email you.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={connectDiscord}
+                        className="flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-line-strong bg-ink-900 px-5 text-sm font-medium text-fg transition-colors hover:border-blaze"
+                      >
+                        <DiscordIcon className="size-4 text-[#5865F2]" />
+                        Connect Discord
+                      </button>
+                    </div>
+                    {discordError && <p className="text-xs text-ember">{DISCORD_ERRORS[discordError] ?? "Connecting Discord didn't work. Please try again."}</p>}
+                  </div>
+                )}
+              </div>
+            )}
           </Fieldset>
 
           <Fieldset step="02" title="Shipping">

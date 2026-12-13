@@ -92,7 +92,10 @@ def order(o: dict, staff: bool = False) -> discord.Embed:
         embed.add_field(name="Loyalty points", value=f"{o['points']:+,}", inline=True)
     if staff:
         c = o["customer"]
-        embed.add_field(name="Customer", value=f"{c['name'] or 'No name'}\n{c['email']}\n{c['country']}", inline=True)
+        value = f"{c['name'] or 'No name'}\n{c['email']}\n{c['country']}"
+        if c.get("discord"):
+            value += f"\nDiscord: {c['discord']}"
+        embed.add_field(name="Customer", value=value, inline=True)
     return embed
 
 

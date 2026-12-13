@@ -35,7 +35,7 @@ export async function GET(req: Request, { params }: RouteContext<"/api/bot/order
   return Response.json({
     ...botOrder(o, items, Number(points?.n ?? 0)),
     // For staff (/order): who it's for and where it is in the admin.
-    customer: { name: `${o.firstName} ${o.lastName}`.trim(), email: o.email, country: o.country },
+    customer: { name: `${o.firstName} ${o.lastName}`.trim(), email: o.email, country: o.country, discord: o.discordUsername ? `@${o.discordUsername}` : null },
     adminUrl: `${site.url}/admin/orders/${o.id}`,
   });
 }

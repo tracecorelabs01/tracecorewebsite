@@ -42,7 +42,7 @@ export function addressLines(o: Pick<typeof orders.$inferSelect, "firstName" | "
  * Used by the order page and the Discord post. The items come last, so a long order cut short keeps the address.
  */
 export function orderCopyText(
-  o: Pick<typeof orders.$inferSelect, "number" | "firstName" | "lastName" | "phone" | "email" | "address1" | "address2" | "city" | "region" | "postalCode" | "country">,
+  o: Pick<typeof orders.$inferSelect, "number" | "firstName" | "lastName" | "phone" | "email" | "discordId" | "discordUsername" | "address1" | "address2" | "city" | "region" | "postalCode" | "country">,
   items: { productName: string; optionValue: string | null; quantity: number; components?: OrderedComponent[] | null }[],
 ) {
   // A bundle is followed by what to pack for it, in total for the quantity ordered.
@@ -56,6 +56,7 @@ export function orderCopyText(
     `Name: ${o.firstName} ${o.lastName}`,
     `Phone: ${o.phone ?? ""}`,
     `Email: ${o.email}`,
+    `Discord: ${o.discordUsername ? `@${o.discordUsername}` : ""}`,
     "",
     "Shipping Address",
     `Street Name: ${[o.address1, o.address2].filter(Boolean).join(", ")}`,
